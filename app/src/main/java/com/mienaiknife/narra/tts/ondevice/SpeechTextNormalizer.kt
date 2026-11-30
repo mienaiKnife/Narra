@@ -57,11 +57,13 @@ internal class NormalizedSpeech(
  *
  * The 2.x lexicons contain no digits, so "2026" or "CVE-2026-120382" are dropped as out-of-
  * vocabulary words and the sentence loses information. This expands numbers, currency, percentages
- * and ordinals into words, replaces "&" with "and", turns numeric ranges into "to", converts
- * typographic apostrophes to the ASCII apostrophe the lexicon uses as a key for contractions, and
- * collapses runs of sentence punctuation ("...", "?!", "!!!") to a single mark. Only English output
- * is produced because the on-device engine only ships an English lexicon; models for other languages
- * fail before reaching this class.
+ * and ordinals into words, reads four-digit years and their decades the way English speakers say
+ * them ("1968" -> "nineteen sixty-eight", "1990s" -> "nineteen nineties"), replaces "&" with "and",
+ * turns numeric ranges into "to", converts typographic apostrophes to the ASCII apostrophe the
+ * lexicon uses as a key for contractions, collapses runs of sentence punctuation ("...", "?!",
+ * "!!!") to a single mark, and separates punctuation the native tokenizer does not strip from the
+ * words it is attached to. Only English output is produced because the on-device engine only ships
+ * an English lexicon; models for other languages fail before reaching this class.
  */
 internal object SpeechTextNormalizer {
     /**
@@ -69,6 +71,32 @@ internal object SpeechTextNormalizer {
      * the pronunciation lexicon uses as a word key.
      */
     private const val TYPOGRAPHIC_APOSTROPHES = "’‘‛ʼ′‵"
+
+    /**
+     * Punctuation the native frontend does not strip. `TokenizeFromLexiconStr` splits on whitespace
+     * and removes only `,` `.` `!` `?` `;` `:`, so any other mark left attached to a word becomes
+     * part of the lookup key and the whole token is dropped ("OOV word skipped: '(or'"). A space on
+     * either side keeps the word intact; the lone mark is then dropped harmlessly. Runs collapse to
+     * one space: `f(x)` becomes `f ( x )`, not `f  (  x  )`.
+     *
+     * The ASCII apostrophe is deliberately absent: the lexicon keys contractions and possessives
+     * with it (`don't`, `controllers'`), and the native lookup already strips it at token edges.
+     */
+    private const val SEPARATED_PUNCTUATION = "()[]{}<>\"«»“”„‹›#/\\|+=~^*@©®™°_\$%`"
+
+    /** Months whose following 1..31 is a day of the month ("April 23" -> "April twenty-third"). */
+    private val MONTH_NAMES = setOf(
+        "january", "february", "march", "april", "may", "june",
+        "july", "august", "september", "october", "november", "december",
+    )
+
+    /**
+     * Window where a bare four-digit token is read as a year rather than as a cardinal. `$1968`,
+     * `1968%`, `1968.5` and `1,968` are either consumed by another branch or fail [isYear], so
+     * their cardinal reading is unchanged.
+     */
+    private const val YEAR_MIN = 1000
+    private const val YEAR_MAX = 2099
 
     private val ones = listOf(
         "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
@@ -150,7 +178,15 @@ internal object SpeechTextNormalizer {
         var i = 0
         while (i < input.length) {
             val c = input[i]
+            // Checked before the letter-by-letter fallthrough: the native frontend ends a sentence
+            // at every period, so a dotted abbreviation must be rewritten, not passed through.
+            val abbreviation = if (c.isLetter()) matchAbbreviation(input, i) else null
             when {
+                abbreviation != null -> {
+                    appendExpanded(abbreviation.spoken, i, abbreviation.length)
+                    i += abbreviation.length
+                }
+
                 // Bullets carry no sound and are not in the lexicon.
                 c == '•' -> i++
 
@@ -173,8 +209,11 @@ internal object SpeechTextNormalizer {
                     i += if (i + 1 < input.length && input[i + 1].isWhitespace()) 2 else 1
                 }
 
+                // "AT&T" would otherwise become the single OOV token "ATandT".
                 c == '&' -> {
+                    if (out.isNotEmpty() && !out.last().isWhitespace()) appendPreserved(' ', i)
                     appendExpanded("and", i, 1)
+                    if (i + 1 < input.length && input[i + 1].isLetterOrDigit()) appendPreserved(' ', i)
                     i++
                 }
 
@@ -214,6 +253,20 @@ internal object SpeechTextNormalizer {
                     i = end
                 }
 
+                // "#3" is the number, not "number three": drop the mark and let the digit branch
+                // below spell the digits. The space keeps "C#3" from gluing "C" to "three".
+                c == '#' && i + 1 < input.length && input[i + 1].isDigit() -> {
+                    if (out.isNotEmpty() && !out.last().isWhitespace()) appendPreserved(' ', i)
+                    i++
+                }
+
+                c in SEPARATED_PUNCTUATION -> {
+                    if (out.isNotEmpty() && !out.last().isWhitespace()) appendPreserved(' ', i)
+                    appendPreserved(c, i)
+                    if (i + 1 < input.length && input[i + 1].isLetterOrDigit()) appendPreserved(' ', i)
+                    i++
+                }
+
                 c.isDigit() -> {
                     // Keep identifiers readable: "v0.1" would otherwise become the single OOV
                     // token "vzero". A space lets the tokenizer split the letter from the number.
@@ -223,13 +276,18 @@ internal object SpeechTextNormalizer {
                     val token = input.substring(i, end)
                     val ordinalSuffix = ordinalSuffixAt(input, end)
                     val isPercent = ordinalSuffix == null && end < input.length && input[end] == '%'
+                    val isPlural = ordinalSuffix == null && !isPercent && isPluralAt(input, end)
                     val replacement = when {
                         ordinalSuffix != null -> speakOrdinal(token)
+                        isPlural -> speakPlural(token)
+                        isMonthDay(input, i, token) -> speakOrdinal(token)
+                        isYear(input, i, token) -> speakYear(token.toInt())
                         else -> speakNumber(token)
                     }
                     val consumedEnd = when {
                         ordinalSuffix != null -> end + 2
                         isPercent -> end + 1
+                        isPlural -> end + 1
                         else -> end
                     }
                     val suffix = if (isPercent) " percent" else ""
@@ -262,6 +320,58 @@ internal object SpeechTextNormalizer {
     }
 
     private fun isSentencePunctuation(c: Char): Boolean = c in ".!?;:…"
+
+    /** A dotted abbreviation and the text it is spoken as. */
+    private class AbbreviationMatch(val spoken: String, val length: Int)
+
+    /**
+     * Matches a dotted abbreviation at [start] that the native frontend would otherwise break
+     * apart, because it ends a sentence at every period:
+     *
+     * - `e.g.` -> "for example" and `i.e.` -> "that is" (the fragment "e.," was read as "ee,").
+     * - dotted initialisms of 2..4 groups of at most three letters: `U.S.` -> "US", `U.K.` -> "UK",
+     *   `a.m.` -> "am", `Ph.D.` -> "PhD". The joined form is a single token, so "U.S." is no longer
+     *   two paused segments, and `U.S.` still becomes the letter names through the acronym pass.
+     *
+     * Only a run with a period *directly* after each group matches, so a real sentence end ("Wait.
+     * What.") is never joined: there is whitespace between those periods and letters. Single-word
+     * abbreviations such as "Mr." are left alone — [SherpaTtsEngine.splitIntoSentences] already
+     * declines to split on them, and their bare form is sometimes absent from the lexicon ("St."),
+     * where removing the period would spell the word letter by letter.
+     */
+    private fun matchAbbreviation(input: String, start: Int): AbbreviationMatch? {
+        if (start > 0 && input[start - 1].isLetterOrDigit()) return null
+        if (input.regionMatches(start, "e.g.", 0, 4, ignoreCase = true) && isWordEnd(input, start + 4)) {
+            return AbbreviationMatch("for example", 4)
+        }
+        if (input.regionMatches(start, "i.e.", 0, 4, ignoreCase = true) && isWordEnd(input, start + 4)) {
+            return AbbreviationMatch("that is", 4)
+        }
+
+        var index = start
+        var segments = 0
+        while (segments < MAX_INITIALISM_SEGMENTS && index < input.length && input[index].isLetter()) {
+            var letters = 0
+            while (index < input.length && input[index].isLetter() && letters < MAX_INITIALISM_SEGMENT) {
+                index++
+                letters++
+            }
+            if (index >= input.length || input[index] != '.') return null
+            index++
+            segments++
+        }
+        if (segments < 2 || !isWordEnd(input, index)) return null
+        return AbbreviationMatch(input.substring(start, index).replace(".", ""), index - start)
+    }
+
+    /** Whether [index] is at or past the end of a word, so a rewrite cannot cut one in half. */
+    private fun isWordEnd(input: String, index: Int): Boolean = index >= input.length || !input[index].isLetterOrDigit()
+
+    /** Longest letter group in a dotted initialism such as "Ph.D.". */
+    private const val MAX_INITIALISM_SEGMENT = 3
+
+    /** Most dot-separated groups a dotted initialism may have ("U.S.A." has three). */
+    private const val MAX_INITIALISM_SEGMENTS = 4
 
     /**
      * Collapses a run of sentence punctuation into one mark. Returns the exclusive end of the run
@@ -345,6 +455,94 @@ internal object SpeechTextNormalizer {
         val after = index + 2
         if (after < text.length && text[after].isLetter()) return null
         return suffix
+    }
+
+    /** Whether a plural "s" directly follows the number token, as in `2000s` or `5s`. */
+    private fun isPluralAt(text: String, index: Int): Boolean {
+        if (index >= text.length || text[index] != 's') return false
+        return index + 1 >= text.length || !text[index + 1].isLetter()
+    }
+
+    /**
+     * Whether [token] is a day of the month (`23` in "April 23"). Only a 1..31 that follows a month
+     * name qualifies, which reads ordinary dates naturally without a date parser. A year such as
+     * "March 2026" is too long to match and keeps its own rule.
+     */
+    private fun isMonthDay(text: String, start: Int, token: String): Boolean {
+        if (token.length > 2 || !token.all { it.isDigit() }) return false
+        val day = token.toIntOrNull() ?: return false
+        if (day !in 1..31) return false
+        var index = start - 1
+        while (index >= 0 && text[index].isWhitespace()) index--
+        if (index < 0 || !text[index].isLetter()) return false
+        val wordEnd = index + 1
+        while (index >= 0 && text[index].isLetter()) index--
+        return text.substring(index + 1, wordEnd).lowercase(Locale.ROOT) in MONTH_NAMES
+    }
+
+    /**
+     * Whether [token] is plausibly a year: four digits in [YEAR_MIN]..[YEAR_MAX] that are not
+     * behind a currency sign, not a percentage and not glued to a unit (`1968px`). Decimals,
+     * percentages and thousands separators never reach the year reading.
+     */
+    private fun isYear(text: String, start: Int, token: String): Boolean {
+        if (token.length != 4 || !token.all { it.isDigit() }) return false
+        val value = token.toIntOrNull() ?: return false
+        if (value !in YEAR_MIN..YEAR_MAX) return false
+        val end = start + token.length
+        if (end < text.length && (text[end].isLetter() || text[end] == '%')) return false
+        return start == 0 || text[start - 1] != '$'
+    }
+
+    /**
+     * Speaks a four-digit year the way English does: `1968` -> "nineteen sixty-eight", `2017` ->
+     * "twenty seventeen", `1900` -> "nineteen hundred". 1000..1009 and 2000..2009 keep the thousand
+     * form, because "ten oh eight" and "twenty oh eight" are not how English says those years.
+     */
+    private fun speakYear(value: Int): String {
+        if (value < 1010 || value in 2000..2009) {
+            val head = if (value < 2000) "one thousand" else "two thousand"
+            val tail = value % 1000
+            return if (tail == 0) head else "$head ${ones[tail]}"
+        }
+        val high = value / 100
+        val low = value % 100
+        return when {
+            low == 0 -> "${belowHundred(high)} hundred"
+            low < 10 -> "${belowHundred(high)} oh ${ones[low]}"
+            else -> "${belowHundred(high)} ${belowHundred(low)}"
+        }
+    }
+
+    /**
+     * Reads a numeric plural. A decade keeps its year reading and is pluralized like an English
+     * noun (`1990s` -> "nineteen nineties", `2010s` -> "twenty tens", `2000s` -> "two thousands",
+     * `20s` -> "twenties"); anything else glues the "s" to the last number word (`5s` -> "fives")
+     * so the native tokenizer never sees a lone "s" and says "ess". There is no dictionary here to
+     * check whether the glued form is a word; keeping the letter attached is what prevents the
+     * stray "ess" either way.
+     */
+    private fun speakPlural(token: String): String {
+        val value = token.toIntOrNull() ?: return speakNumber(token) + "s"
+        val words = when {
+            value % 10 == 0 && value in 10..99 -> belowHundred(value)
+            value in YEAR_MIN..YEAR_MAX && token.length == 4 -> speakYear(value)
+            else -> speakNumber(token)
+        }
+        return pluralizeLastWord(words)
+    }
+
+    /** `nineteen ninety` -> "nineteen nineties", `two thousand` -> "two thousands". */
+    private fun pluralizeLastWord(words: String): String {
+        val splitAt = maxOf(words.lastIndexOf(' '), words.lastIndexOf('-'))
+        val head = if (splitAt >= 0) words.substring(0, splitAt + 1) else ""
+        val last = if (splitAt >= 0) words.substring(splitAt + 1) else words
+        val plural = when {
+            last.endsWith("y") -> last.dropLast(1) + "ies"
+            last.endsWith("s") || last.endsWith("x") -> last + "es"
+            else -> last + "s"
+        }
+        return head + plural
     }
 
     private fun speakNumber(token: String): String {

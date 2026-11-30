@@ -156,7 +156,13 @@ internal object SpeechTextPreparer {
         return spokenWord(key, index).takeIf { it != key }
     }
 
-    /** Best-effort spoken form of a single word; always returns something pronounceable. */
+    /**
+     * Best-effort spoken form of a single word; always returns something pronounceable.
+     *
+     * Order matters: a known decomposition, inflection or derivation is preferred over the
+     * letter-by-letter fallback, so a long word with a known root (`downloadable`) is not spelled
+     * out one letter at a time. Spelling is only reached when nothing else matches.
+     */
     private fun spokenWord(word: String, index: LexiconIndex): String {
         if (index.knows(word)) return word
         decompose(word, index)?.let { return it }

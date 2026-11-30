@@ -34,6 +34,7 @@ class SpeechTextPreparerTest {
             "multi", "ness", "notes", "or", "people", "per", "purple", "seem", "smart",
             "take", "technician", "the", "to", "told", "two", "use", "we", "well", "woke",
             "able", "bot", "chat", "john", "seems",
+            "be", "first", "must", "one", "read", "spelling",
         ),
     )
 
@@ -144,6 +145,27 @@ class SpeechTextPreparerTest {
     @Test
     fun `numbers are still expanded before the lexicon pass`() {
         assertEquals("met two people", prepared("met 2 people"))
+    }
+
+    @Test
+    fun `words inside parentheses survive the lexicon pass`() {
+        // Logcat showed "OOV word skipped: '(or'": the bracket glued itself to the known word, so
+        // the normalizer now spaces it out and the lexicon lookup sees "or" on its own.
+        assertEquals("( or )", prepared("(or)"))
+        assertEquals("( spelling )", prepared("(spelling)"))
+    }
+
+    @Test
+    fun `acronyms inside parentheses are still spelled`() {
+        assertEquals("( N R P )", prepared("(NRP)"))
+    }
+
+    @Test
+    fun `quoted sentences keep every word`() {
+        assertEquals(
+            "\" One must first be able to read \".",
+            prepared("\"One must first be able to read\"."),
+        )
     }
 
     @Test
