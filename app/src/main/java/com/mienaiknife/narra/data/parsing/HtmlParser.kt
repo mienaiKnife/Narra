@@ -53,19 +53,35 @@ object HtmlParser {
         var pendingListPrefix: String? = null
 
         fun flushInline() {
-            if (currentInlineNodes.isNotEmpty() || pendingListPrefix != null) {
-                val richText =
-                    RichTextBuilder().apply {
-                        pendingListPrefix?.let { append(it) }
-                        pendingListPrefix = null
-                        currentInlineNodes.forEach { traverse(it, this) }
-                    }.build()
-                val trimmed = richText.trim()
-                if (!trimmed.isBlank()) {
-                    addBlocks(trimmed, blocks)
-                }
-                currentInlineNodes.clear()
+            // A pending list marker alone is not a paragraph: leave it for the item's first
+            // content, so `<li><p>Text</p></li>` becomes "1. Text" instead of a lone "1.".
+            if (currentInlineNodes.isEmpty()) return
+            val richText =
+                RichTextBuilder().apply {
+                    pendingListPrefix?.let { append(it) }
+                    pendingListPrefix = null
+                    currentInlineNodes.forEach { traverse(it, this) }
+                }.build()
+            val trimmed = richText.trim()
+            if (!trimmed.isBlank()) {
+                addBlocks(trimmed, blocks)
             }
+            currentInlineNodes.clear()
+        }
+
+        /**
+         * Parses [element] with an unclaimed list marker in front of it. A list item whose content
+         * is a block (`<li><p>...</p></li>`, as Substack writes them) would otherwise flush the
+         * marker as its own paragraph, leaving a bare "2." or "•" that the reader shows separately
+         * and the engine speaks as a one-word sentence.
+         */
+        fun parseElementWithPrefix(element: Element): RichText {
+            val prefix = pendingListPrefix
+            pendingListPrefix = null
+            return RichTextBuilder().apply {
+                prefix?.let { append(it) }
+                traverse(element, this)
+            }.build().trim()
         }
 
         fun walk(
@@ -115,6 +131,9 @@ object HtmlParser {
 
                                 walk(node.childNodes(), listContext)
                                 flushInline()
+                                // An item that held only media keeps no marker; it must never leak
+                                // into the next item or the next paragraph.
+                                pendingListPrefix = null
                             }
                             tagName == "p" || (tagName.startsWith("h") && tagName.length == 2 && tagName[1].isDigit()) -> {
                                 flushInline()
@@ -123,10 +142,10 @@ object HtmlParser {
                                     flushInline()
                                 } else {
                                     if (tagName == "p") {
-                                        addBlocks(parseElement(node), blocks)
+                                        addBlocks(parseElementWithPrefix(node), blocks)
                                     } else {
                                         val level = tagName.substring(1).toIntOrNull() ?: 1
-                                        blocks.add(ContentBlock.Heading(parseElement(node), level))
+                                        blocks.add(ContentBlock.Heading(parseElementWithPrefix(node), level))
                                     }
                                 }
                             }
@@ -137,7 +156,7 @@ object HtmlParser {
                                     flushInline()
                                 } else {
                                     flushInline()
-                                    addBlocks(parseElement(node), blocks)
+                                    addBlocks(parseElementWithPrefix(node), blocks)
                                 }
                             }
                             tagName == "blockquote" -> {
@@ -147,7 +166,7 @@ object HtmlParser {
                                     flushInline()
                                 } else {
                                     flushInline()
-                                    blocks.add(ContentBlock.BlockQuote(parseElement(node)))
+                                    blocks.add(ContentBlock.BlockQuote(parseElementWithPrefix(node)))
                                 }
                             }
                             node.isBlock -> {

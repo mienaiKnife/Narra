@@ -22,6 +22,7 @@ The `HtmlParser` (an object located in `data.parsing.HtmlParser`) is responsible
 1. **JSoup Processing**: It uses JSoup to parse the HTML fragment.
 2. **Recursive Traversal**: It traverses the DOM tree, mapping tags like `<b>`, `<i>`, and `<a>` to `RichTextSpan`s.
 3. **Block Segmentation**: It identifies block-level elements (like `<p>`, `<div>`, `<h1>`) to create distinct blocks for the TTS queue.
+4. **List Markers**: A `<li>` marker (`•` or `N.`) is prefixed to the item's first text block, even when the item wraps its content in `<p>`/`<div>`. It is never emitted as its own block: a bare `2.` would be shown as a stray line and spoken as a one-word sentence, and a marker left on an item that only holds media is dropped.
 
 ## Source Normalization
 

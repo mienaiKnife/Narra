@@ -202,6 +202,44 @@ class HtmlParserTest {
     }
 
     @Test
+    fun `list item with block content keeps its marker on the first block`() {
+        // Substack writes list items as `<ol><li><p>…</p></li></ol>`. The marker must join the item
+        // text instead of becoming a block of its own: a bare "2." is read aloud as an isolated
+        // one-word sentence, and the reader shows it as a stray line.
+        val html = """
+            <ol>
+              <li><p><strong>What is the artifact itself?</strong><span> Call this the 5WH of it.</span></p></li>
+              <li><p>Second paragraph.</p></li>
+            </ol>
+        """.trimIndent()
+        val result = HtmlParser.parse(html)
+        result.forEachIndexed { i, b -> println("Block $i: '${b.text.text}'") }
+        assertEquals(2, result.size)
+        assertEquals("1. What is the artifact itself? Call this the 5WH of it.", result[0].text.text)
+        assertEquals("2. Second paragraph.", result[1].text.text)
+    }
+
+    @Test
+    fun `unordered list item with block content keeps its bullet`() {
+        val html = """<ul><li><p>Item A</p></li><li><div>Item B</div></li></ul>"""
+        val result = HtmlParser.parse(html)
+        result.forEachIndexed { i, b -> println("Block $i: '${b.text.text}'") }
+        assertEquals(2, result.size)
+        assertEquals("• Item A", result[0].text.text)
+        assertEquals("• Item B", result[1].text.text)
+    }
+
+    @Test
+    fun `marker of an item with only media is dropped`() {
+        val html = """<ul><li><img src="test.png" alt="Screenshot"></li><li><p>Real item</p></li></ul>"""
+        val result = HtmlParser.parse(html)
+        result.forEachIndexed { i, b -> println("Block $i: '${b.text.text}' ($b)") }
+        assertEquals(2, result.size)
+        assertTrue(result[0] is ContentBlock.Image)
+        assertEquals("• Real item", result[1].text.text)
+    }
+
+    @Test
     fun `parse strikethrough`() {
         val html = "<p>Normal <del>deleted</del> <s>struck</s> <strike>old</strike></p>"
         val result = HtmlParser.parse(html)
