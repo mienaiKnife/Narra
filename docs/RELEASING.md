@@ -5,15 +5,15 @@
 The version is committed in [`version.properties`](../version.properties) at the repository root:
 
 ```properties
-versionCode=100
-versionName=0.1.0
+versionCode=101
+versionName=0.1.1
 ```
 
-Releases are driven by Git tags of the form `vMAJOR.MINOR.PATCH` (for example `v0.1.0`), and the
+Releases are driven by Git tags of the form `vMAJOR.MINOR.PATCH` (for example `v0.1.1`), and the
 file must match the tag:
 
-- `versionName` is the tag without the `v` prefix (`0.1.0`).
-- `versionCode` is derived from the tag as `MAJOR * 10000 + MINOR * 100 + PATCH` (`100`).
+- `versionName` is the tag without the `v` prefix (`0.1.1`).
+- `versionCode` is derived from the tag as `MAJOR * 10000 + MINOR * 100 + PATCH` (`101`).
 
 To release, bump both values in `version.properties`, commit them, and tag that commit (see
 [Cutting a release](#cutting-a-release)). The `Release` workflow reads the committed file, fails if
@@ -22,6 +22,10 @@ it does not match the tag, and builds the APK from it. Do not edit the version i
 
 Local builds read the same file. For local smoke tests the `VERSION_NAME` and `VERSION_CODE`
 environment variables override it; CI never sets them, so released APKs always match the file.
+
+Debug builds append `-debug` to the version name (for example `0.1.1-debug`), so the About screen and
+`adb shell dumpsys package` make it obvious which variant is installed. The suffix comes from the
+`debug` build type in `app/build.gradle.kts`; release builds are unchanged.
 
 ## Signing
 
@@ -84,13 +88,15 @@ database or OPML backup, uninstall the old build, install the new release, and r
 2. Build and smoke-test a signed release locally (see below).
 3. Create and push an annotated tag matching the version:
    ```bash
-   git tag -a v0.1.0 -m "Narra v0.1.0"
-   git push origin v0.1.0
+   git tag -a v0.1.2 -m "Narra v0.1.2"
+   git push origin v0.1.2
    ```
 4. The `Release` workflow (`.github/workflows/release.yml`) checks that `version.properties` matches
    the tag, decodes the keystore, builds the signed APK, verifies its signature and version, and
-   publishes `narra-v0.1.0.apk` plus a `.sha256` checksum. If `docs/releases/v0.1.0.md` exists, it is
+   publishes `narra-v0.1.2.apk` plus a `.sha256` checksum. If `docs/releases/v0.1.2.md` exists, it is
    used for the release notes; otherwise GitHub generates notes from the commits.
+5. If the release was cut on a release branch, merge that branch (or at least its version-bump
+   commit) back into `main` so `main`'s `version.properties` never lags behind the latest release.
 
 Do not create the GitHub Release in the web UI first. The web UI creates the tag, which triggers the
 workflow, and then the workflow cannot create the release because it already exists. Push only the
@@ -132,10 +138,10 @@ x86 emulators.
 
 ## Verifying a published release
 
-- `apksigner verify --print-certs narra-v0.1.0.apk`
-- `aapt dump badging narra-v0.1.0.apk | head -1` should show `versionCode='100'` and
-  `versionName='0.1.0'`.
-- `sha256sum -c narra-v0.1.0.apk.sha256` (`shasum -a 256 -c` on macOS)
+- `apksigner verify --print-certs narra-v0.1.1.apk`
+- `aapt dump badging narra-v0.1.1.apk | head -1` should show `versionCode='101'` and
+  `versionName='0.1.1'`.
+- `sha256sum -c narra-v0.1.1.apk.sha256` (`shasum -a 256 -c` on macOS)
 - Install the APK from the release URL on a clean device.
 
 ## Minification

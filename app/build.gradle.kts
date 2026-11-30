@@ -120,6 +120,8 @@ android {
     buildTypes {
         debug {
             enableUnitTestCoverage = true
+            // Keep debug installs visibly distinct from releases in About and on-device tooling.
+            versionNameSuffix = "-debug"
         }
         release {
             isMinifyEnabled = true
