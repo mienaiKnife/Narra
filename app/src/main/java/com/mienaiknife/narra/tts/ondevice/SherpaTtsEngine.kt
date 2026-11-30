@@ -35,11 +35,13 @@ import com.mienaiknife.narra.domain.models.renderKeyFor
 import com.mienaiknife.narra.domain.repository.CustomPronunciationRepository
 import com.mienaiknife.narra.domain.repository.ModelRepository
 import com.mienaiknife.narra.playback.PlaybackSettingsManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ClosedSendChannelException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -95,9 +97,30 @@ class SherpaTtsEngine @Inject constructor(
     private var audioUsage = AudioAttributes.USAGE_MEDIA
     private var audioContentType = AudioAttributes.CONTENT_TYPE_SPEECH
 
-    private val utteranceQueue = Channel<UtteranceRequest>(Channel.UNLIMITED)
-    private val synthesizedQueue = Channel<SynthesizedAudioStream>(Channel.UNLIMITED)
+    /**
+     * Requests waiting for the synthesis loop. Deliberately small: every request becomes seconds of
+     * buffered PCM, so a bounded queue turns a stalled consumer (for example a full `AudioTrack`
+     * buffer) into backpressure instead of unbounded memory growth. [TtsPlayer] also keeps only a
+     * couple of paragraphs queued ahead of playback.
+     */
+    private val utteranceQueue = Channel<UtteranceRequest>(UTTERANCE_QUEUE_CAPACITY)
 
+    /**
+     * Hand-off queue for the non-suspending [enqueue]. It only holds small request objects (the text
+     * is already owned by the caller), and a single [requestForwarderJob] moves entries into
+     * [utteranceQueue] with a suspending send. That keeps both order and backpressure without ever
+     * blocking the caller, which is the main thread.
+     */
+    private val pendingRequests = Channel<UtteranceRequest>(Channel.UNLIMITED)
+
+    /**
+     * Streams synthesized but not yet played. Two means "one being played, one waiting": enough for
+     * the next paragraph to be ready while the current one plays, without letting synthesis race an
+     * entire article ahead of the speaker.
+     */
+    private val synthesizedQueue = Channel<SynthesizedAudioStream>(SYNTHESIZED_QUEUE_CAPACITY)
+
+    private var requestForwarderJob: Job? = null
     private var synthesisJob: Job? = null
     private var playbackJob: Job? = null
     private var monitorJob: Job? = null
@@ -240,16 +263,11 @@ class SherpaTtsEngine @Inject constructor(
                 currentSessionId.incrementAndGet()
 
                 // Stop any current synthesis/playback loops
+                requestForwarderJob?.cancel()
                 synthesisJob?.cancel()
                 playbackJob?.cancel()
 
-                // Clear queues
-                while (utteranceQueue.tryReceive().isSuccess) { /* consume */ }
-                var result = synthesizedQueue.tryReceive()
-                while (result.isSuccess) {
-                    result.getOrNull()?.eventChannel?.close()
-                    result = synthesizedQueue.tryReceive()
-                }
+                drainQueues()
 
                 // Wait for any in-flight native synthesis call before freeing the old engine.
                 synchronized(nativeEngineLock) {
@@ -447,28 +465,37 @@ class SherpaTtsEngine @Inject constructor(
     }
 
     private fun startLoops() {
+        requestForwarderJob?.cancel()
         synthesisJob?.cancel()
         playbackJob?.cancel()
         monitorJob?.cancel()
 
+        // The only coroutine that touches `utteranceQueue` from the enqueue side. `enqueue` is not
+        // suspending, so it cannot apply backpressure itself; a single forwarder preserves the order
+        // of `speak`/`enqueue` calls and suspends here when the bounded queue is full.
+        requestForwarderJob = scope.launch(Dispatchers.Default) {
+            for (request in pendingRequests) {
+                if (request.sessionId != currentSessionId.get()) continue
+                utteranceQueue.send(request)
+            }
+        }
+
         synthesisJob = scope.launch(Dispatchers.Default) {
             for (request in utteranceQueue) {
                 if (request.sessionId != currentSessionId.get()) continue
-                val eventChannel = Channel<AudioStreamEvent>(Channel.UNLIMITED)
+                val eventChannel = Channel<AudioStreamEvent>(EVENT_CHANNEL_CAPACITY)
                 try {
                     // Digits and OOV words are not pronounceable by the 2.x lexicon, so rewrite
                     // them before synthesis and keep the mapping for highlighting.
                     val speech = SpeechTextPreparer.prepare(request.text, lexiconIndex)
-                    if (speech.text.isBlank()) {
-                        eventChannel.trySend(AudioStreamEvent.Finished)
-                        continue
-                    }
 
                     val sampleRate = synchronized(nativeEngineLock) {
                         if (request.sessionId != currentSessionId.get()) null else tts?.sampleRate()
                     }
                     if (sampleRate == null) continue
 
+                    // Publish the stream even when the text has nothing to say: the player needs the
+                    // matching `Finished` event to advance past a blank paragraph.
                     synthesizedQueue.send(
                         SynthesizedAudioStream(
                             eventChannel,
@@ -477,6 +504,13 @@ class SherpaTtsEngine @Inject constructor(
                             request.sessionId,
                         ),
                     )
+
+                    if (speech.text.isBlank()) {
+                        eventChannel.send(AudioStreamEvent.Finished)
+                        continue
+                    }
+
+                    val audioChunkFrames = (sampleRate * AUDIO_CHUNK_SECONDS).coerceAtLeast(1)
 
                     // `speed` must stay 1.0: for VITS/Matcha it overrides lengthScale, and the
                     // player already applies user speed by time-stretching the output.
@@ -537,10 +571,10 @@ class SherpaTtsEngine @Inject constructor(
                         // Boundaries go first so playback has them before the audio is queued.
                         val mapped = mapToSource(speech, boundaries)
                         if (mapped.isNotEmpty()) {
-                            eventChannel.trySend(AudioStreamEvent.Boundaries(mapped))
+                            eventChannel.send(AudioStreamEvent.Boundaries(mapped))
                         }
                         if (sentenceFrames > 0) {
-                            eventChannel.trySend(AudioStreamEvent.Chunk(sentenceSamples))
+                            eventChannel.sendAudio(sentenceSamples, audioChunkFrames)
                             // Narra synthesizes one sentence per call, so Sherpa's own pause
                             // scaling cannot cover the gap between sentences. Append it here,
                             // after the audio but before the next sentence's frames.
@@ -550,12 +584,18 @@ class SherpaTtsEngine @Inject constructor(
                                 0
                             }
                             if (pauseFrames > 0) {
-                                eventChannel.trySend(AudioStreamEvent.Chunk(FloatArray(pauseFrames)))
+                                eventChannel.sendAudio(FloatArray(pauseFrames), audioChunkFrames)
                             }
                             framesGenerated += sentenceFrames + pauseFrames
                         }
                     }
-                    eventChannel.trySend(AudioStreamEvent.Finished)
+                    eventChannel.send(AudioStreamEvent.Finished)
+                } catch (e: CancellationException) {
+                    // Cancelled by stop()/release()/reinitialize; not a synthesis failure.
+                    throw e
+                } catch (_: ClosedSendChannelException) {
+                    // The stream was closed because its session was stopped while it was still being
+                    // filled. The audio is obsolete, so there is nothing to report.
                 } catch (e: Exception) {
                     Log.e("SherpaTtsEngine", "Synthesis failed", e)
                     _state.value = TtsState.Error(e.message ?: "Synthesis failed")
@@ -587,15 +627,20 @@ class SherpaTtsEngine @Inject constructor(
     }
 
     private fun updatePlaybackProgress() {
-        val track = synchronized(this) { audioTrack } ?: return
+        val track = synchronized(this) { audioTrack }
 
-        val head = try {
-            if (track.state != AudioTrack.STATE_INITIALIZED) return
-            track.playbackHeadPosition.toLong() and 0xFFFFFFFFL
-        } catch (_: Exception) {
-            // Track might have been released just after our null check
-            return
-        }
+        // A stream that produced no audio (a blank paragraph) still has to report `Finished`, and
+        // that must happen even when no track was ever created for it, so a missing track only
+        // disables head-based progress rather than the whole monitor.
+        val head = track?.let {
+            try {
+                if (it.state != AudioTrack.STATE_INITIALIZED) return
+                it.playbackHeadPosition.toLong() and 0xFFFFFFFFL
+            } catch (_: Exception) {
+                // Track might have been released just after our null check
+                return
+            }
+        } ?: -1L
 
         synchronized(activeStreams) {
             val iterator = activeStreams.iterator()
@@ -606,7 +651,7 @@ class SherpaTtsEngine @Inject constructor(
                     continue
                 }
 
-                val relativeHead = if (info.startFrame != -1L) {
+                val relativeHead = if (info.startFrame != -1L && head >= 0) {
                     framesPlayedSince(head, info.startFrame)
                 } else {
                     -1L
@@ -693,12 +738,20 @@ class SherpaTtsEngine @Inject constructor(
             var playbackTrack: AudioTrack? = null
             var expandPreApi31Buffer = false
 
+            // Frames of the current stream already queued in the track. Playback is held back until
+            // a small prebuffer exists (see PREBUFFER_SECONDS) so the track cannot drain into an
+            // underrun while the next sentence is still being synthesized.
+            var framesBufferedForStream = 0
+            val prebufferFrames = (outputSampleRate * PREBUFFER_SECONDS).coerceAtLeast(1)
+
             fun ensureTrack(): AudioTrack {
                 playbackTrack?.let { return it }
 
                 val track = synchronized(this@SherpaTtsEngine) {
-                    if (audioTrack == null || currentSampleRate != outputSampleRate) {
-                        audioTrack?.let {
+                    // Note: `audioTrack` is a `var`, so read it into a local for the null check.
+                    val existing = audioTrack
+                    if (existing == null || currentSampleRate != outputSampleRate) {
+                        existing?.let {
                             try {
                                 it.flush()
                                 it.stop()
@@ -772,12 +825,33 @@ class SherpaTtsEngine @Inject constructor(
                         framesWrittenToTrack = 0
                         newTrack
                     } else {
-                        audioTrack!!
+                        existing
                     }
                 }
 
                 playbackTrack = track
                 return track
+            }
+
+            /**
+             * Starts the track once `prebufferFrames` of this stream are queued, or unconditionally
+             * when `force` is set (the stream ended, so it will never get more audio).
+             * Returns false only when the track refused to start.
+             */
+            fun tryStartPlayback(track: AudioTrack, force: Boolean = false): Boolean {
+                if (track.playState == AudioTrack.PLAYSTATE_PLAYING) return true
+                if (!force && framesBufferedForStream < prebufferFrames) return true
+                return try {
+                    track.play()
+                    if (expandPreApi31Buffer) {
+                        track.setBufferSizeInFrames(track.bufferCapacityInFrames)
+                        expandPreApi31Buffer = false
+                    }
+                    true
+                } catch (e: Exception) {
+                    Log.e("SherpaTtsEngine", "AudioTrack start failed", e)
+                    false
+                }
             }
 
             for (event in stream.eventChannel) {
@@ -807,19 +881,10 @@ class SherpaTtsEngine @Inject constructor(
                                 Log.e("SherpaTtsEngine", "AudioTrack write error: $written")
                                 break
                             }
-                            if (currentTrack.playState != AudioTrack.PLAYSTATE_PLAYING) {
-                                try {
-                                    currentTrack.play()
-                                    if (expandPreApi31Buffer) {
-                                        currentTrack.setBufferSizeInFrames(currentTrack.bufferCapacityInFrames)
-                                        expandPreApi31Buffer = false
-                                    }
-                                } catch (e: Exception) {
-                                    Log.e("SherpaTtsEngine", "AudioTrack start failed", e)
-                                    break
-                                }
-                            }
                             if (written == 0) {
+                                // The buffer is full. Start if the prebuffer is already there;
+                                // otherwise keep waiting for more audio to be queued.
+                                tryStartPlayback(currentTrack)
                                 delay(10.milliseconds) // Wait for buffer to clear
                                 continue
                             }
@@ -834,21 +899,59 @@ class SherpaTtsEngine @Inject constructor(
                             }
 
                             framesWrittenToTrack += written
+                            framesBufferedForStream += written
+                            synchronized(activeStreams) { info.totalFrames += written }
                             offset += written
+
+                            // A write can return 0 and the loop above still needs to make progress;
+                            // starting here means a chunk larger than the prebuffer starts promptly.
+                            if (!tryStartPlayback(currentTrack)) break
                         }
-                        synchronized(activeStreams) { info.totalFrames += samples.size }
                     }
                     is AudioStreamEvent.Finished -> {
                         synchronized(activeStreams) { info.isWriteFinished = true }
+                        // An utterance shorter than the prebuffer target must still start: this was
+                        // all the audio it will ever have.
+                        if (framesBufferedForStream > 0) {
+                            playbackTrack?.let { tryStartPlayback(it, force = true) }
+                        }
                         break
                     }
                 }
+            }
+
+            // The channel can also close without `Finished` (a synthesis error or a stop). Flush
+            // whatever was buffered instead of leaving it silent in the track; a stop has already
+            // bumped the session, so its released track is not touched.
+            if (framesBufferedForStream > 0 && stream.sessionId == currentSessionId.get()) {
+                playbackTrack?.let { tryStartPlayback(it, force = true) }
             }
         } catch (e: Exception) {
             Log.e("SherpaTtsEngine", "Playback failed", e)
             _state.value = TtsState.Error(e.message ?: "Playback failed")
         } finally {
             stream.eventChannel.close()
+        }
+    }
+
+    /**
+     * Sends [samples] as contiguous slices of at most [maxChunkFrames] frames.
+     *
+     * The per-stream event channel is bounded by event count, so slicing bounds the buffered audio
+     * in bytes as well: without it one very long sentence (a paragraph without punctuation) would
+     * still let a single event carry minutes of PCM.
+     */
+    private suspend fun Channel<AudioStreamEvent>.sendAudio(
+        samples: FloatArray,
+        maxChunkFrames: Int,
+    ) {
+        if (samples.isEmpty()) return
+        val sliceFrames = maxChunkFrames.coerceAtLeast(1)
+        var offset = 0
+        while (offset < samples.size) {
+            val end = minOf(offset + sliceFrames, samples.size)
+            send(AudioStreamEvent.Chunk(samples.copyOfRange(offset, end)))
+            offset = end
         }
     }
 
@@ -866,7 +969,10 @@ class SherpaTtsEngine @Inject constructor(
             _state.value = TtsState.Error("No Sherpa-ONNX model selected", TtsErrorReason.NO_MODEL_SELECTED)
             return
         }
-        utteranceQueue.trySend(UtteranceRequest(text, utteranceId, currentSessionId.get()))
+        // Never `trySend` into the bounded `utteranceQueue`: a full queue would silently drop the
+        // paragraph. The single forwarder coroutine drains this hand-off queue in order and applies
+        // backpressure on our behalf.
+        pendingRequests.trySend(UtteranceRequest(text, utteranceId, currentSessionId.get()))
     }
 
     override fun stop() {
@@ -874,12 +980,7 @@ class SherpaTtsEngine @Inject constructor(
             currentSessionId.incrementAndGet()
             // Reset sample rate to force AudioTrack recreation if needed next time
             currentSampleRate = -1
-            while (utteranceQueue.tryReceive().isSuccess) { /* consume */ }
-            var result = synthesizedQueue.tryReceive()
-            while (result.isSuccess) {
-                result.getOrNull()?.eventChannel?.close()
-                result = synthesizedQueue.tryReceive()
-            }
+            drainQueues()
             synchronized(activeStreams) { activeStreams.clear() }
 
             try {
@@ -948,6 +1049,7 @@ class SherpaTtsEngine @Inject constructor(
     // Using this heuristic until the bindings expose timestamps.
     override fun release() {
         currentSessionId.incrementAndGet()
+        requestForwarderJob?.cancel()
         synthesisJob?.cancel()
         playbackJob?.cancel()
         monitorJob?.cancel()
@@ -968,21 +1070,62 @@ class SherpaTtsEngine @Inject constructor(
             lastSettingsSignature = null
             currentSampleRate = -1
 
-            while (utteranceQueue.tryReceive().isSuccess) { /* consume */ }
-            var result = synthesizedQueue.tryReceive()
-            while (result.isSuccess) {
-                result.getOrNull()?.eventChannel?.close()
-                result = synthesizedQueue.tryReceive()
-            }
+            drainQueues()
             synchronized(activeStreams) { activeStreams.clear() }
 
             _state.value = TtsState.Idle
         }
     }
 
+    /**
+     * Empties every queue between `enqueue` and the playback loop.
+     *
+     * `stop()` and a model reload are not coroutines, so they cannot close a channel a producer is
+     * suspended in; draining is safe because producers check `currentSessionId` themselves and a
+     * closed stream channel is handled as "obsolete audio" in the synthesis loop.
+     */
+    private fun drainQueues() {
+        while (utteranceQueue.tryReceive().isSuccess) { /* consume */ }
+        while (pendingRequests.tryReceive().isSuccess) { /* consume */ }
+        var result = synthesizedQueue.tryReceive()
+        while (result.isSuccess) {
+            result.getOrNull()?.eventChannel?.close()
+            result = synthesizedQueue.tryReceive()
+        }
+    }
+
     companion object {
         private const val FRAME_COUNTER_MASK = 0xFFFFFFFFL
         private const val FRAME_COUNTER_WRAP = 0x1_0000_0000L
+
+        /**
+         * Requests the synthesis loop may hold. Together with [SYNTHESIZED_QUEUE_CAPACITY] this caps
+         * how far synthesis can run ahead of the speaker: the queue holds text, not audio, but a
+         * deeply queued request means audio for it will be synthesized next.
+         */
+        private const val UTTERANCE_QUEUE_CAPACITY = 2
+
+        /** Synthesized streams waiting for playback; see [utteranceQueue]. */
+        private const val SYNTHESIZED_QUEUE_CAPACITY = 2
+
+        /**
+         * Events (word boundaries plus audio slices) a single stream may buffer before its producer
+         * suspends. Each audio slice is [AUDIO_CHUNK_SECONDS] long, so this bounds a stream to a few
+         * seconds of PCM no matter how long one sentence is.
+         */
+        private const val EVENT_CHANNEL_CAPACITY = 4
+
+        /** Granularity of the PCM slices sent through the per-stream event channel. */
+        private const val AUDIO_CHUNK_SECONDS = 1
+
+        /**
+         * Audio held back before the first `play()` of a fresh track. Starting after ~50 ms of
+         * buffered audio (the start threshold) drains into an underrun whenever the next sentence is
+         * still being synthesized, so a stream waits for this much audio (or for its `Finished`
+         * event when it is shorter) before it starts draining. An utterance shorter than this, such
+         * as the single-word pronunciation preview, starts as soon as synthesis finishes.
+         */
+        private const val PREBUFFER_SECONDS = 1
 
         /**
          * AudioTrack buffer, in seconds of mono float audio. Kokoro can spend several seconds
