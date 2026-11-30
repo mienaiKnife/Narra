@@ -27,21 +27,28 @@ data class CuratedVoice(
 )
 
 /**
- * Curated speaker names for models that ship several voices. Sherpa exposes only speaker indices,
- * so the labels live here as presentation data; models without an entry use `sid = 0`.
+ * Curated speaker names for `kokoro-en-v0_19`. Sherpa exposes only speaker indices, so the labels
+ * live here as presentation data keyed by `sid`; a model without an entry falls back to `sid = 0`.
+ *
+ * The order matches the speaker names Sherpa-ONNX logs at model init (`af, af_bella, af_nicole,
+ * af_sarah, af_sky, am_adam, am_michael, bf_emma, bf_isabella, bm_george, bm_lewis`), where `af_`
+ * and `am_` are American and `bf_`/`bm_` are British. [CuratedVoice] carries no accent field: the
+ * model's `VoiceProfile.locale` describes the model as a whole, so per-voice accent is not exposed.
+ * The list is sorted by [CuratedVoice.name] for the speaker picker.
  */
 private val kokoroVoices = listOf(
-    CuratedVoice(5, "Amelie", VoiceGender.FEMALE),
-    CuratedVoice(1, "Bella", VoiceGender.FEMALE),
-    CuratedVoice(6, "Michael", VoiceGender.MALE),
-    CuratedVoice(2, "Sarah", VoiceGender.FEMALE),
-    CuratedVoice(3, "Nicole", VoiceGender.FEMALE),
-    CuratedVoice(4, "Sky", VoiceGender.FEMALE),
-    CuratedVoice(7, "George", VoiceGender.MALE),
-    CuratedVoice(8, "Lewis", VoiceGender.MALE),
-    CuratedVoice(9, "Alice", VoiceGender.FEMALE),
-    CuratedVoice(10, "Lily", VoiceGender.FEMALE),
+    // sid 0 is the model's unlabeled base American female voice; "Julia" is a presentation name.
     CuratedVoice(0, "Julia", VoiceGender.FEMALE),
+    CuratedVoice(1, "Bella", VoiceGender.FEMALE),
+    CuratedVoice(2, "Nicole", VoiceGender.FEMALE),
+    CuratedVoice(3, "Sarah", VoiceGender.FEMALE),
+    CuratedVoice(4, "Sky", VoiceGender.FEMALE),
+    CuratedVoice(5, "Adam", VoiceGender.MALE),
+    CuratedVoice(6, "Michael", VoiceGender.MALE),
+    CuratedVoice(7, "Emma", VoiceGender.FEMALE),
+    CuratedVoice(8, "Isabella", VoiceGender.FEMALE),
+    CuratedVoice(9, "George", VoiceGender.MALE),
+    CuratedVoice(10, "Lewis", VoiceGender.MALE),
 ).sortedBy { it.name }
 
 fun curatedVoicesFor(modelId: String?): List<CuratedVoice> = when (modelId) {

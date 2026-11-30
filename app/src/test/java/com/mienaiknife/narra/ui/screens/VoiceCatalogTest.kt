@@ -18,6 +18,7 @@ package com.mienaiknife.narra.ui.screens
 import com.mienaiknife.narra.data.models.TtsModelCatalog
 import com.mienaiknife.narra.domain.models.TtsModel
 import com.mienaiknife.narra.domain.models.TtsModelType
+import com.mienaiknife.narra.domain.models.VoiceGender
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -120,7 +121,63 @@ class VoiceCatalogTest {
 
         assertEquals(11, voices.size)
         assertTrue(voices.any { it.id == 0 && it.name == "Julia" })
-        assertTrue(voices.any { it.id == 5 && it.name == "Amelie" })
+        assertTrue(voices.any { it.id == 5 && it.name == "Adam" })
+    }
+
+    @Test
+    fun `kokoro speaker table matches the sherpa speaker names`() {
+        val voices = curatedVoicesFor("kokoro-en-v0_19")
+
+        // Ground truth from the model init log: speaker_names=af,af_bella,af_nicole,af_sarah,
+        // af_sky,am_adam,am_michael,bf_emma,bf_isabella,bm_george,bm_lewis
+        val expected = mapOf(
+            0 to ("Julia" to VoiceGender.FEMALE),
+            1 to ("Bella" to VoiceGender.FEMALE),
+            2 to ("Nicole" to VoiceGender.FEMALE),
+            3 to ("Sarah" to VoiceGender.FEMALE),
+            4 to ("Sky" to VoiceGender.FEMALE),
+            5 to ("Adam" to VoiceGender.MALE),
+            6 to ("Michael" to VoiceGender.MALE),
+            7 to ("Emma" to VoiceGender.FEMALE),
+            8 to ("Isabella" to VoiceGender.FEMALE),
+            9 to ("George" to VoiceGender.MALE),
+            10 to ("Lewis" to VoiceGender.MALE),
+        )
+
+        assertEquals(expected, voices.associate { it.id to (it.name to it.gender) })
+    }
+
+    @Test
+    fun `kokoro covers every speaker index exactly once`() {
+        val ids = curatedVoicesFor("kokoro-en-v0_19").map { it.id }
+
+        assertEquals((0..10).toList(), ids.sorted())
+        assertEquals(ids.size, ids.toSet().size)
+    }
+
+    @Test
+    fun `kokoro speaker names are unique`() {
+        val names = curatedVoicesFor("kokoro-en-v0_19").map { it.name }
+
+        assertEquals(names.size, names.toSet().size)
+    }
+
+    @Test
+    fun `kokoro british voices keep their genders`() {
+        val voices = curatedVoicesFor("kokoro-en-v0_19").associateBy { it.id }
+
+        // bf_emma, bf_isabella are British female; bm_george, bm_lewis are British male.
+        assertEquals(VoiceGender.FEMALE, voices.getValue(7).gender)
+        assertEquals(VoiceGender.FEMALE, voices.getValue(8).gender)
+        assertEquals(VoiceGender.MALE, voices.getValue(9).gender)
+        assertEquals(VoiceGender.MALE, voices.getValue(10).gender)
+    }
+
+    @Test
+    fun `kokoro curated voices are sorted by name`() {
+        val names = curatedVoicesFor("kokoro-en-v0_19").map { it.name }
+
+        assertEquals(names.sorted(), names)
     }
 
     @Test

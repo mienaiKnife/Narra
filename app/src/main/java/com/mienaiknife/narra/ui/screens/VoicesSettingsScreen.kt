@@ -17,6 +17,7 @@ package com.mienaiknife.narra.ui.screens
 
 import android.content.Intent
 import android.widget.Toast
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,7 +25,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -44,7 +44,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -89,7 +88,6 @@ import com.mienaiknife.narra.ui.components.SettingsActionRow
 import com.mienaiknife.narra.ui.components.SettingsScaffold
 import com.mienaiknife.narra.ui.components.SettingsSliderRow
 import com.mienaiknife.narra.ui.components.flashHighlight
-import com.mienaiknife.narra.ui.components.narraListItemColors
 import com.mienaiknife.narra.ui.theme.LocalNarraSpacing
 import com.mienaiknife.narra.ui.theme.NarraTheme
 import com.mienaiknife.narra.ui.viewmodels.VoicesSettingsUiState
@@ -633,6 +631,16 @@ private fun VoiceFilterDropdown(
     }
 }
 
+/**
+ * One downloadable voice inside [VoiceDataBox].
+ *
+ * The row is a plain [Row] instead of a Material 3 `ListItem`. `ListItem` derives its vertical
+ * rhythm from the line count it reads off the content slots and top-aligns anything it classifies
+ * as three-line, so a two-line voice (name plus description) could end up with the text hugging the
+ * top of an 88 dp container and all of the leftover height below the description. Centering a fixed
+ * text block in a [VoiceRowMinHeight] row keeps the space above and below the text identical, even
+ * when the description wraps or the download progress bar appears.
+ */
 @Composable
 fun TtsModelItem(
     model: TtsModel,
@@ -646,17 +654,29 @@ fun TtsModelItem(
 ) {
     val isDownloading = model.progress > 0f && !model.isDownloaded && model.lastError == null
     val spacing = LocalNarraSpacing.current
+    val description = voiceProfileDescription(model.voice)
 
-    ListItem(
+    Row(
         modifier = Modifier
+            .fillMaxWidth()
+            .background(containerColor)
             .selectable(
                 selected = isSelected,
                 enabled = model.isDownloaded && enabled,
                 role = Role.RadioButton,
                 onClick = onSelect,
+            )
+            .heightIn(min = VoiceRowMinHeight)
+            .padding(
+                horizontal = spacing.screenHorizontal,
+                vertical = spacing.rowVertical,
             ),
-        colors = narraListItemColors(containerColor),
-        headlineContent = {
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(spacing.itemVertical),
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = model.name,
@@ -676,84 +696,76 @@ fun TtsModelItem(
                     )
                 }
             }
-        },
-        supportingContent = {
-            val description = voiceProfileDescription(model.voice)
-            Column(
-                verticalArrangement = Arrangement.spacedBy(spacing.itemVertical),
-            ) {
-                if (description.isNotBlank()) {
-                    Text(
-                        text = description,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+            if (description.isNotBlank()) {
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (isDownloading) {
+                val stageLabel = when {
+                    model.progress < 0.40f -> stringResource(R.string.settings_voices_downloading)
+                    model.progress < 0.85f -> stringResource(R.string.settings_voices_extracting)
+                    else -> stringResource(R.string.settings_voices_finalizing)
                 }
-                if (isDownloading) {
-                    val stageLabel = when {
-                        model.progress < 0.40f -> stringResource(R.string.settings_voices_downloading)
-                        model.progress < 0.85f -> stringResource(R.string.settings_voices_extracting)
-                        else -> stringResource(R.string.settings_voices_finalizing)
-                    }
-                    Text(
-                        text = stageLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    NarraProgressBar(
-                        progress = model.progress,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                if (model.lastError != null && !isDownloading) {
-                    Text(
-                        text = stringResource(R.string.settings_voices_error, model.lastError),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
+                Text(
+                    text = stageLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                NarraProgressBar(
+                    progress = model.progress,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            if (model.lastError != null && !isDownloading) {
+                Text(
+                    text = stringResource(R.string.settings_voices_error, model.lastError),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        }
+        when {
+            model.isDownloaded -> {
+                IconButton(onClick = onDelete) {
+                    Icon(
+                        imageVector = Icons.Default.Delete,
+                        contentDescription = stringResource(R.string.settings_voices_delete_model_desc),
+                        tint = MaterialTheme.colorScheme.onSurface,
                     )
                 }
             }
-        },
-        trailingContent = {
-            Box(
-                modifier = Modifier.fillMaxHeight(),
-                contentAlignment = Alignment.Center,
-            ) {
-                when {
-                    model.isDownloaded -> {
-                        IconButton(onClick = onDelete) {
-                            Icon(
-                                imageVector = Icons.Default.Delete,
-                                contentDescription = stringResource(R.string.settings_voices_delete_model_desc),
-                                tint = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-                    }
 
-                    isDownloading -> {
-                        IconButton(onClick = onCancelDownload) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = stringResource(R.string.settings_voices_cancel_download_desc),
-                                tint = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-                    }
-
-                    else -> {
-                        IconButton(onClick = onDownload) {
-                            Icon(
-                                imageVector = Icons.Default.Download,
-                                contentDescription = stringResource(R.string.settings_voices_download_model_desc),
-                                tint = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-                    }
+            isDownloading -> {
+                IconButton(onClick = onCancelDownload) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = stringResource(R.string.settings_voices_cancel_download_desc),
+                        tint = MaterialTheme.colorScheme.onSurface,
+                    )
                 }
             }
-        },
-    )
+
+            else -> {
+                IconButton(onClick = onDownload) {
+                    Icon(
+                        imageVector = Icons.Default.Download,
+                        contentDescription = stringResource(R.string.settings_voices_download_model_desc),
+                        tint = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+        }
+    }
 }
+
+/**
+ * Minimum height of a voice row. Two lines of text plus `rowVertical` on each side come to 64 dp, so
+ * 72 dp leaves the text block optically centred inside the row instead of against one edge.
+ */
+private val VoiceRowMinHeight = 72.dp
 
 @PreviewLightDark
 @Composable

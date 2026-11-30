@@ -54,6 +54,12 @@ On-device voices are described by a typed `VoiceProfile` on `TtsModel`
 must have the same language, which `TtsModelCatalogTest` asserts. Adding a locale does **not** add
 lexicon support.
 
+`locale` describes the model as a whole, so a multi-accent model can only carry a majority label:
+`kokoro-en-v0_19` ships 7 American and 4 British voices, and its `en-US` tag is shown to the user even
+when a British speaker is selected. Per-speaker accent is not modelled in `CuratedVoice` because
+Sherpa exposes only `sid`; add a field there (and a matching `VoiceProfile` field) before claiming
+per-voice accents.
+
 The UI renders the profile as one localized line in `ui/screens/VoiceMetadataLabels.kt`
 (`quality · accent · gender/voice count`, for example `Low quality · American English · Female`).
 Known accents get a dedicated string resource; other locales fall back to the locale's display name.

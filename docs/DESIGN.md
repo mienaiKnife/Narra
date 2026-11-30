@@ -259,6 +259,10 @@ spacing and stay as literal `dp` constants in the component that owns them — s
 - Grouped containers that hold list rows (`VoiceDataBox`, the pronunciation list) keep their rows
   full-bleed; a bare message inside one uses `layoutGap`, and dividers are inset by
   `screenHorizontal`.
+- Text inside a row keeps equal space above and below the text block. Do not let a component pick
+  the rhythm from the number of lines it reads off the content: a row whose text is shorter than its
+  container must centre that text, not pin it to the top and leave the remainder below. The voice
+  row (`TtsModelItem`) is the worked example — see [`TtsModelItem`](#ttsmodelitem).
 - `ArticleCard` uses `cardPadding` around its title/source block.
 
 #### Sheets, dialogs, and centered states
@@ -496,6 +500,22 @@ clickable rows. The leading icon gets its side spacing from Material 3 `ListItem
 `LeadingContentEndPadding` (16 dp), so the 16 dp screen inset and the icon-to-text gap match; do not
 add padding to the icon. Rows with richer content (progress bars, multiple supporting lines, inline
 icon buttons) use a Material 3 `ListItem` with `narraListItemColors()` and the same text styles.
+
+### `TtsModelItem`
+
+One voice in `VoiceDataBox`: `bodyLarge` name, an optional `labelSmall` "(Selected)" tag, a
+`bodyMedium` description in `onSurfaceVariant`, the download/extract stage plus progress bar, the
+error line, and one 48 dp trailing icon button (download, cancel, or delete).
+
+It is the one row in the app written as a plain `Row` instead of a Material 3 `ListItem`.
+`ListItem` derives its vertical rhythm from the line count it reads off its content slots and
+top-aligns anything it classifies as three-line, so a two-line voice (name plus description) was
+drawn 12 dp from the top of an 88 dp container with all the leftover height under the description —
+the uneven padding this row used to show. The row now centres its text column in a 72 dp minimum
+height with `screenHorizontal`/`rowVertical` padding and `itemVertical` between name and
+description, so the space above and below the text is identical whether or not the description wraps
+or the progress bar appears. Keep that shape if you add metadata: extend the text column, do not
+reach back for `ListItem`.
 
 ### `EmptyState`
 

@@ -188,6 +188,43 @@ class VoicesSettingsScreenshotTest {
     }
 
     @Test
+    fun voicesSettings_Downloading() {
+        val downloading = model(
+            id = "vits-piper-en_US-ryan-medium",
+            name = "Piper Ryan",
+            language = "en",
+            type = TtsModelType.VITS,
+        ).copy(progress = 0.5f, isDownloaded = false)
+        paparazzi.snapshot {
+            SnapshotSurface {
+                VoicesSettingsContent(
+                    uiState = VoicesSettingsUiState(
+                        availableModels = listOf(vits, downloading),
+                        selectedEngine = "ondevice",
+                        selectedModelId = vits.id,
+                        engineState = TtsState.Ready,
+                    ),
+                    onSetEngine = {},
+                    onSelectModel = {},
+                    onSetSpeakerId = {},
+                    onDownloadModel = {},
+                    onCancelDownload = {},
+                    onDeleteModel = {},
+                    onSetVoiceNoiseScale = {},
+                    onSetVoiceNoiseScaleW = {},
+                    onSetVoiceLengthScale = {},
+                    onSetVoicePauseScale = {},
+                    onSetVoiceExtraPause = {},
+                    onSetVoiceCpuThreads = {},
+                    onResetVoiceParams = {},
+                    onNavigateToPronunciations = {},
+                    onBack = {},
+                )
+            }
+        }
+    }
+
+    @Test
     fun voicesSettings_NoModelSelected() {
         paparazzi.snapshot {
             SnapshotSurface {
