@@ -49,11 +49,44 @@ fun curatedVoicesFor(modelId: String?): List<CuratedVoice> = when (modelId) {
     else -> emptyList()
 }
 
-/** A language section in the voice list. */
-data class LanguageGroup(
-    val language: String,
-    val models: List<TtsModel>,
-)
+/** A choice in the Voices language dropdown. */
+sealed interface VoiceFilter {
+    /** Every voice in the catalog. */
+    data object AllLanguages : VoiceFilter
+
+    /** Only the voices already on the device, whatever their language. */
+    data object Downloaded : VoiceFilter
+
+    /** A single language, identified by its language tag. */
+    data class Language(val code: String) : VoiceFilter
+}
+
+/** Saved-state key for [VoiceFilter.Downloaded]; not a valid language tag. */
+private const val DOWNLOADED_FILTER_KEY = "downloaded"
+
+/** Encodes the filter as the string stored in saved state; a blank key means all languages. */
+fun VoiceFilter.toKey(): String = when (this) {
+    VoiceFilter.AllLanguages -> ""
+    VoiceFilter.Downloaded -> DOWNLOADED_FILTER_KEY
+    is VoiceFilter.Language -> code
+}
+
+/** Rebuilds a [VoiceFilter] from a key produced by [toKey]. */
+fun voiceFilterFromKey(key: String): VoiceFilter = when (key) {
+    "" -> VoiceFilter.AllLanguages
+    DOWNLOADED_FILTER_KEY -> VoiceFilter.Downloaded
+    else -> VoiceFilter.Language(key)
+}
+
+/** Applies the selected dropdown [filter] to the catalog. */
+fun filterModels(
+    models: List<TtsModel>,
+    filter: VoiceFilter,
+): List<TtsModel> = when (filter) {
+    VoiceFilter.AllLanguages -> models
+    VoiceFilter.Downloaded -> models.filter { it.isDownloaded }
+    is VoiceFilter.Language -> filterModelsByLanguage(models, filter.code)
+}
 
 /** Restricts the catalog to one language, or returns it unchanged when [language] is null. */
 fun filterModelsByLanguage(
@@ -65,27 +98,12 @@ fun filterModelsByLanguage(
     models.filter { it.language.ifBlank { "und" } == language }
 }
 
+/** Sorts the catalog alphabetically by voice name, ignoring case. */
+fun sortModelsByName(models: List<TtsModel>): List<TtsModel> = models.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+
 /** The language name shown to the user, falling back to the raw tag. */
 fun languageDisplayName(language: String): String = runCatching {
     Locale.forLanguageTag(language).getDisplayLanguage(Locale.getDefault())
 }.getOrNull()
     ?.takeIf { it.isNotBlank() && !it.equals(language, ignoreCase = true) }
     ?: language.uppercase(Locale.getDefault())
-
-/**
- * Groups the catalog by language so a growing multi-language list stays navigable. Sections and
- * voices are sorted case-insensitively; blank language tags fall into an "und" bucket.
- */
-fun groupModelsByLanguage(
-    models: List<TtsModel>,
-    displayName: (String) -> String,
-): List<LanguageGroup> = models
-    .groupBy { model -> model.language.ifBlank { "und" } }
-    .entries
-    .sortedBy { (language, _) -> displayName(language).lowercase() }
-    .map { (language, grouped) ->
-        LanguageGroup(
-            language = language,
-            models = grouped.sortedBy { model -> model.name.lowercase() },
-        )
-    }

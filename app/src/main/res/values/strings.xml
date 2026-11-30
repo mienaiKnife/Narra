@@ -130,7 +130,10 @@
     <string name="settings_voices_cpu_threads">CPU Threads: %1$d</string>
     <string name="settings_voices_voice">Voice</string>
     <string name="settings_voices_all_languages">All languages</string>
+    <string name="settings_voices_language_filter_desc">Voice language filter: %1$s</string>
+    <string name="settings_voices_downloaded">Downloaded</string>
     <string name="settings_voices_no_models">No voices available</string>
+    <string name="settings_voices_no_downloaded_models">No downloaded voices yet</string>
     <string name="settings_voices_voice_data">Voice data</string>
     <string name="settings_voices_error">Error: %1$s</string>
     <string name="settings_voices_pronunciations">Custom pronunciations</string>

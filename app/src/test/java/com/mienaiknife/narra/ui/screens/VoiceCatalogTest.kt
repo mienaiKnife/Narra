@@ -27,39 +27,31 @@ class VoiceCatalogTest {
         id: String,
         name: String,
         language: String,
+        isDownloaded: Boolean = false,
     ) = TtsModel(
         id = id,
         name = name,
         language = language,
         type = TtsModelType.VITS,
         modelUrl = "",
+        isDownloaded = isDownloaded,
     )
 
     @Test
-    fun `groups are sorted by language and voices by name`() {
-        val groups = groupModelsByLanguage(
+    fun `voices are sorted alphabetically by name`() {
+        val voices = sortModelsByName(
             listOf(
                 model("es-2", "Zeta", "es"),
                 model("en-2", "beta", "en"),
-                model("en-1", "Alpha", "en"),
+                model("en-1", "alpha", "en"),
                 model("fr-1", "Gamma", "fr"),
             ),
-        ) { it }
+        )
 
-        assertEquals(listOf("en", "es", "fr"), groups.map { it.language })
-        assertEquals(listOf("Alpha", "beta"), groups.first().models.map { it.name })
-    }
-
-    @Test
-    fun `sections are ordered by the display name, not the language tag`() {
-        val groups = groupModelsByLanguage(
-            listOf(
-                model("de-1", "Thorsten", "de"),
-                model("en-1", "Amy", "en"),
-            ),
-        ) { language -> if (language == "de") "German" else "English" }
-
-        assertEquals(listOf("en", "de"), groups.map { it.language })
+        assertEquals(
+            listOf("alpha", "beta", "Gamma", "Zeta"),
+            voices.map { it.name },
+        )
     }
 
     @Test
@@ -72,13 +64,54 @@ class VoiceCatalogTest {
 
         assertEquals(listOf("en-1", "en-2"), filterModelsByLanguage(models, "en").map { it.id })
         assertEquals(models, filterModelsByLanguage(models, null))
+        assertEquals(
+            listOf("en-1", "en-2"),
+            filterModels(models, VoiceFilter.Language("en")).map { it.id },
+        )
+    }
+
+    @Test
+    fun `all languages filter keeps the whole catalog`() {
+        val models = listOf(
+            model("en-1", "Amy", "en"),
+            model("es-1", "Dave", "es", isDownloaded = true),
+        )
+
+        assertEquals(models, filterModels(models, VoiceFilter.AllLanguages))
+    }
+
+    @Test
+    fun `downloaded filter keeps only voices on the device`() {
+        val models = listOf(
+            model("en-1", "Amy", "en"),
+            model("es-1", "Dave", "es", isDownloaded = true),
+        )
+
+        assertEquals(
+            listOf("es-1"),
+            filterModels(models, VoiceFilter.Downloaded).map { it.id },
+        )
+    }
+
+    @Test
+    fun `filter keys survive process death`() {
+        val filters = listOf(
+            VoiceFilter.AllLanguages,
+            VoiceFilter.Downloaded,
+            VoiceFilter.Language("pt"),
+        )
+
+        filters.forEach { filter ->
+            assertEquals(filter, voiceFilterFromKey(filter.toKey()))
+        }
     }
 
     @Test
     fun `blank languages fall into the undetermined bucket`() {
-        val groups = groupModelsByLanguage(listOf(model("x", "Voice", ""))) { it }
+        val models = listOf(model("x", "Voice", ""))
 
-        assertEquals("und", groups.single().language)
+        assertEquals(listOf("x"), filterModelsByLanguage(models, "und").map { it.id })
+        assertEquals(models, filterModels(models, VoiceFilter.Language("und")))
     }
 
     @Test

@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -38,12 +37,10 @@ import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -58,14 +55,18 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.PreviewLightDark
 import androidx.compose.ui.unit.dp
@@ -81,6 +82,7 @@ import com.mienaiknife.narra.domain.models.VoiceGender
 import com.mienaiknife.narra.domain.models.VoiceProfile
 import com.mienaiknife.narra.domain.models.VoiceQuality
 import com.mienaiknife.narra.ui.components.BottomNavBar
+import com.mienaiknife.narra.ui.components.NarraDropdownMenuItem
 import com.mienaiknife.narra.ui.components.NarraProgressBar
 import com.mienaiknife.narra.ui.components.SettingDropDownItem
 import com.mienaiknife.narra.ui.components.SettingsActionRow
@@ -93,6 +95,12 @@ import com.mienaiknife.narra.ui.theme.NarraTheme
 import com.mienaiknife.narra.ui.viewmodels.VoicesSettingsUiState
 import com.mienaiknife.narra.ui.viewmodels.VoicesSettingsViewModel
 import kotlin.math.roundToInt
+
+/** Keeps the selected voice filter across process death. */
+private val VoiceFilterSaver = Saver<VoiceFilter, String>(
+    save = { it.toKey() },
+    restore = ::voiceFilterFromKey,
+)
 
 @Composable
 fun VoicesSettingsScreen(
@@ -154,6 +162,7 @@ fun VoicesSettingsContent(
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
+    val spacing = LocalNarraSpacing.current
 
     val engineSelectionRequester = remember { BringIntoViewRequester() }
     val androidTtsSettingsRequester = remember { BringIntoViewRequester() }
@@ -186,12 +195,21 @@ fun VoicesSettingsContent(
             .distinct()
             .sortedBy { languageDisplayName(it).lowercase() }
     }
-    // A blank code means "all languages"; rememberSaveable cannot persist null.
-    var languageFilterCode by rememberSaveable { mutableStateOf("") }
-    val languageFilter = languageFilterCode.takeIf { it.isNotBlank() }
-    LaunchedEffect(availableLanguages, languageFilterCode) {
-        if (languageFilterCode.isNotBlank() && languageFilterCode !in availableLanguages) {
-            languageFilterCode = ""
+    // Open on the language the UI is in, so the list starts with voices the user can follow.
+    val configuration = LocalConfiguration.current
+    val uiLanguage = remember(configuration) { configuration.locales[0].language.ifBlank { "und" } }
+    var voiceFilter by rememberSaveable(stateSaver = VoiceFilterSaver) {
+        mutableStateOf<VoiceFilter>(VoiceFilter.Language(uiLanguage))
+    }
+    LaunchedEffect(availableLanguages) {
+        // Fall back to every language when the catalog has nothing in the UI language. The
+        // non-empty guard keeps the default from being dropped while the catalog is still loading.
+        val filter = voiceFilter
+        if (availableLanguages.isNotEmpty() &&
+            filter is VoiceFilter.Language &&
+            filter.code !in availableLanguages
+        ) {
+            voiceFilter = VoiceFilter.AllLanguages
         }
     }
 
@@ -252,7 +270,7 @@ fun VoicesSettingsContent(
                         .fillMaxWidth()
                         .bringIntoViewRequester(androidTtsSettingsRequester)
                         .flashHighlight(highlightSetting == "androidTtsSettings")
-                        .padding(vertical = 16.dp)
+                        .padding(vertical = spacing.rowVertical)
                         .clickable(role = Role.Button) {
                             try {
                                 context.startActivity(Intent("com.android.settings.TTS_SETTINGS"))
@@ -264,13 +282,16 @@ fun VoicesSettingsContent(
             }
 
             "ondevice" -> {
-                VoiceSectionHeader(title = stringResource(R.string.settings_voices_voice_data)) {
+                VoiceSectionHeader(
+                    title = stringResource(R.string.settings_voices_voice_data),
+                    first = true,
+                ) {
                     if (availableLanguages.isNotEmpty()) {
-                        LanguageFilter(
+                        VoiceFilterDropdown(
                             languages = availableLanguages,
-                            selectedLanguage = languageFilter,
+                            filter = voiceFilter,
                             enabled = !isInitializing,
-                            onSelect = { languageFilterCode = it ?: "" },
+                            onSelect = { voiceFilter = it },
                         )
                     }
                 }
@@ -278,7 +299,7 @@ fun VoicesSettingsContent(
                 VoiceDataBox(
                     models = uiState.availableModels,
                     selectedModelId = uiState.selectedModelId,
-                    languageFilter = languageFilter,
+                    filter = voiceFilter,
                     isInitializing = isInitializing,
                     highlightSetting = highlightSetting,
                     modifier = Modifier
@@ -425,22 +446,30 @@ fun VoicesSettingsContent(
 
 /**
  * A settings group heading with an optional trailing control (the language filter, the reset
- * button). The trailing control is a 48 dp touch target, so the heading and the control share a
- * centred 48 dp row instead of padding the heading text: padding the text would leave the control
- * sitting above the heading's line.
+ * button). The group rhythm comes from the spacing scale: `sectionGap` above the heading (dropped
+ * for the first group in the screen) and `sectionLabelBottom` between the heading and its first
+ * row. The trailing control is a 48 dp touch target, so the heading and the control share a centred
+ * 48 dp row instead of padding the heading text: padding the text would leave the control sitting
+ * above the heading's line.
  */
 @Composable
 private fun VoiceSectionHeader(
     title: String,
     modifier: Modifier = Modifier,
+    first: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
 ) {
+    val spacing = LocalNarraSpacing.current
+
     Row(
         // The group gap belongs to the row so the heading keeps its spacing whether or not a
         // trailing control is present.
         modifier = modifier
             .fillMaxWidth()
-            .padding(top = 12.dp)
+            .padding(
+                top = if (first) 0.dp else spacing.sectionGap,
+                bottom = spacing.sectionLabelBottom,
+            )
             .heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -458,7 +487,7 @@ private fun VoiceSectionHeader(
 private fun VoiceDataBox(
     models: List<TtsModel>,
     selectedModelId: String?,
-    languageFilter: String?,
+    filter: VoiceFilter,
     isInitializing: Boolean,
     highlightSetting: String?,
     modifier: Modifier = Modifier,
@@ -468,15 +497,16 @@ private fun VoiceDataBox(
     onDeleteModel: (String) -> Unit,
 ) {
     val listState = rememberLazyListState()
-    val visibleModels = remember(models, languageFilter) {
-        filterModelsByLanguage(models, languageFilter)
+    val spacing = LocalNarraSpacing.current
+    val visibleModels = remember(models, filter) {
+        filterModels(models, filter)
     }
     val rows = remember(visibleModels) {
-        groupModelsByLanguage(visibleModels) { languageDisplayName(it) }.flatMap { it.models }
+        sortModelsByName(visibleModels)
     }
     val modelsLoaded = rows.isNotEmpty()
 
-    LaunchedEffect(selectedModelId, languageFilter, modelsLoaded) {
+    LaunchedEffect(selectedModelId, filter, modelsLoaded) {
         if (!modelsLoaded) return@LaunchedEffect
         val selectedIndex = rows.indexOfFirst { it.id == selectedModelId }
         // A filter change should start at the top unless the selected voice is still visible.
@@ -490,15 +520,21 @@ private fun VoiceDataBox(
     ) {
         if (!modelsLoaded) {
             Text(
-                text = stringResource(R.string.settings_voices_no_models),
+                text = stringResource(
+                    if (filter == VoiceFilter.Downloaded) {
+                        R.string.settings_voices_no_downloaded_models
+                    } else {
+                        R.string.settings_voices_no_models
+                    },
+                ),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(16.dp),
+                modifier = Modifier.padding(spacing.layoutGap),
             )
         } else {
             LazyColumn(
                 state = listState,
-                modifier = Modifier.heightIn(max = LocalNarraSpacing.current.voiceListMaxHeight),
+                modifier = Modifier.heightIn(max = spacing.voiceListMaxHeight),
             ) {
                 itemsIndexed(
                     items = rows,
@@ -516,7 +552,7 @@ private fun VoiceDataBox(
                     )
                     if (index < rows.lastIndex) {
                         HorizontalDivider(
-                            modifier = Modifier.padding(horizontal = 16.dp),
+                            modifier = Modifier.padding(horizontal = spacing.screenHorizontal),
                             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
                         )
                     }
@@ -527,23 +563,34 @@ private fun VoiceDataBox(
 }
 
 @Composable
-private fun LanguageFilter(
+private fun VoiceFilterDropdown(
     languages: List<String>,
-    selectedLanguage: String?,
+    filter: VoiceFilter,
     enabled: Boolean,
-    onSelect: (String?) -> Unit,
+    onSelect: (VoiceFilter) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
+    val allLanguages = stringResource(R.string.settings_voices_all_languages)
+    val downloaded = stringResource(R.string.settings_voices_downloaded)
+    val currentLabel = when (filter) {
+        VoiceFilter.AllLanguages -> allLanguages
+        VoiceFilter.Downloaded -> downloaded
+        is VoiceFilter.Language -> languageDisplayName(filter.code)
+    }
+    // The visible text is only the value, so name the control it belongs to for screen readers.
+    val filterDescription = stringResource(R.string.settings_voices_language_filter_desc, currentLabel)
+
     Box {
         TextButton(
             onClick = { expanded = true },
             enabled = enabled,
             // Align the label and caret with the 16dp content gutter, like Playback's values.
             contentPadding = PaddingValues(horizontal = 0.dp),
+            modifier = Modifier.semantics { contentDescription = filterDescription },
         ) {
             Text(
-                text = selectedLanguage?.let(::languageDisplayName)
-                    ?: stringResource(R.string.settings_voices_all_languages),
+                text = currentLabel,
+                style = MaterialTheme.typography.bodyLarge,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -556,29 +603,29 @@ private fun LanguageFilter(
             expanded = expanded && enabled,
             onDismissRequest = { expanded = false },
         ) {
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.settings_voices_all_languages)) },
+            NarraDropdownMenuItem(
+                label = allLanguages,
+                selected = filter == VoiceFilter.AllLanguages,
                 onClick = {
-                    onSelect(null)
+                    onSelect(VoiceFilter.AllLanguages)
                     expanded = false
                 },
-                trailingIcon = {
-                    if (selectedLanguage == null) {
-                        Icon(Icons.Default.Check, contentDescription = null)
-                    }
+            )
+            NarraDropdownMenuItem(
+                label = downloaded,
+                selected = filter == VoiceFilter.Downloaded,
+                onClick = {
+                    onSelect(VoiceFilter.Downloaded)
+                    expanded = false
                 },
             )
             languages.forEach { language ->
-                DropdownMenuItem(
-                    text = { Text(languageDisplayName(language)) },
+                NarraDropdownMenuItem(
+                    label = languageDisplayName(language),
+                    selected = filter == VoiceFilter.Language(language),
                     onClick = {
-                        onSelect(language)
+                        onSelect(VoiceFilter.Language(language))
                         expanded = false
-                    },
-                    trailingIcon = {
-                        if (selectedLanguage == language) {
-                            Icon(Icons.Default.Check, contentDescription = null)
-                        }
                     },
                 )
             }
@@ -598,6 +645,7 @@ fun TtsModelItem(
     enabled: Boolean = true,
 ) {
     val isDownloading = model.progress > 0f && !model.isDownloaded && model.lastError == null
+    val spacing = LocalNarraSpacing.current
 
     ListItem(
         modifier = Modifier
@@ -620,7 +668,7 @@ fun TtsModelItem(
                     },
                 )
                 if (isSelected) {
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(spacing.inlineGap))
                     Text(
                         stringResource(R.string.settings_voices_selected_label),
                         style = MaterialTheme.typography.labelSmall,
@@ -632,8 +680,7 @@ fun TtsModelItem(
         supportingContent = {
             val description = voiceProfileDescription(model.voice)
             Column(
-                modifier = Modifier.padding(top = 2.dp),
-                verticalArrangement = Arrangement.spacedBy(LocalNarraSpacing.current.itemVertical),
+                verticalArrangement = Arrangement.spacedBy(spacing.itemVertical),
             ) {
                 if (description.isNotBlank()) {
                     Text(
@@ -643,7 +690,6 @@ fun TtsModelItem(
                     )
                 }
                 if (isDownloading) {
-                    Spacer(modifier = Modifier.height(8.dp))
                     val stageLabel = when {
                         model.progress < 0.40f -> stringResource(R.string.settings_voices_downloading)
                         model.progress < 0.85f -> stringResource(R.string.settings_voices_extracting)
@@ -654,7 +700,6 @@ fun TtsModelItem(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
                     NarraProgressBar(
                         progress = model.progress,
                         modifier = Modifier.fillMaxWidth(),
@@ -665,7 +710,6 @@ fun TtsModelItem(
                         text = stringResource(R.string.settings_voices_error, model.lastError),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.padding(top = 4.dp),
                     )
                 }
             }

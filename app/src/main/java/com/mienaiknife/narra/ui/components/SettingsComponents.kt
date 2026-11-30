@@ -236,6 +236,36 @@ fun SettingsSliderRow(
 }
 
 /**
+ * One choice of a single-select dropdown: a radio button plus its label. Every dropdown menu in the
+ * app uses it — [SettingDropDownItem] rows and the compact filters that sit on a section heading —
+ * so options are marked the same way no matter which trigger opened the menu.
+ */
+@Composable
+fun NarraDropdownMenuItem(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val spacing = LocalNarraSpacing.current
+    DropdownMenuItem(
+        text = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                RadioButton(
+                    selected = selected,
+                    onClick = null,
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.padding(start = spacing.layoutGap),
+                )
+            }
+        },
+        onClick = onClick,
+    )
+}
+
+/**
  * A settings row that shows the current value in [MaterialTheme.colorScheme.primary] and opens a
  * radio menu with the alternatives.
  */
@@ -293,20 +323,9 @@ fun <T> SettingDropDownItem(
             onDismissRequest = { expanded = false },
         ) {
             options.forEach { option ->
-                DropdownMenuItem(
-                    text = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            RadioButton(
-                                selected = (option == selectedValue),
-                                onClick = null,
-                            )
-                            Text(
-                                text = optionLabel(option),
-                                style = MaterialTheme.typography.bodyLarge,
-                                modifier = Modifier.padding(start = 16.dp),
-                            )
-                        }
-                    },
+                NarraDropdownMenuItem(
+                    label = optionLabel(option),
+                    selected = option == selectedValue,
                     onClick = {
                         onValueChange(option)
                         expanded = false
