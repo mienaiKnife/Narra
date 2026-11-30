@@ -25,6 +25,7 @@ data class TtsModel(
     val tokensUrl: String = "",
     val extraUrls: Map<String, String> = emptyMap(),
     val dataDir: String? = null,
+    /** Exact size of the primary download ([modelUrl]) in bytes. */
     val sizeBytes: Long = 0,
     val isDownloaded: Boolean = false,
     val progress: Float = 0f,

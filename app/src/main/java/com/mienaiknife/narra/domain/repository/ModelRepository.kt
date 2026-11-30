@@ -31,10 +31,11 @@ interface ModelRepository {
     fun enqueueDownload(modelId: String)
 
     /**
-     * Cancels an ongoing model download.
+     * Cancels an ongoing model download and resets its progress, so the UI offers the download
+     * action again even when no worker is left to observe the cancellation.
      * @param modelId The ID of the model to cancel.
      */
-    fun cancelDownload(modelId: String)
+    suspend fun cancelDownload(modelId: String)
 
     /**
      * Triggers the download of a model.

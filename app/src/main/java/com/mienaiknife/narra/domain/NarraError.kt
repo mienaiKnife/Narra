@@ -42,7 +42,13 @@ sealed class NarraError : Throwable() {
     }
 
     sealed class Storage : NarraError() {
-        class DiskFull : Storage()
+        /**
+         * [message] is persisted verbatim in `tts_models.lastError` and shown to the user, so the
+         * repository fills it from a string resource.
+         */
+        data class DiskFull(
+            override val message: String? = null,
+        ) : Storage()
 
         class FileNotFound : Storage()
 

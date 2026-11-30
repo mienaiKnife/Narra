@@ -25,6 +25,9 @@ import com.mienaiknife.narra.domain.models.VoiceQuality
 /**
  * The voices Narra ships with. Metadata lives here instead of in free-text descriptions so every
  * entry has the same shape, the list can be tested, and translations never drift from the catalog.
+ *
+ * `sizeBytes` is the exact byte count of the primary download (`modelUrl`), measured with a `HEAD`
+ * request against the release asset. Re-measure it when pointing an entry at a different asset.
  */
 internal object TtsModelCatalog {
     val defaultModels: List<TtsModel> =
@@ -40,7 +43,7 @@ internal object TtsModelCatalog {
                 ),
                 type = TtsModelType.VITS,
                 modelUrl = "${NetworkConstants.SHERPA_MODELS_BASE_URL}/vits-piper-en_US-amy-low.tar.bz2",
-                sizeBytes = 28_000_000,
+                sizeBytes = 67_095_344,
             ),
             TtsModel(
                 id = "vits-piper-en_US-ryan-medium",
@@ -53,7 +56,7 @@ internal object TtsModelCatalog {
                 ),
                 type = TtsModelType.VITS,
                 modelUrl = "${NetworkConstants.SHERPA_MODELS_BASE_URL}/vits-piper-en_US-ryan-medium.tar.bz2",
-                sizeBytes = 60_000_000,
+                sizeBytes = 67_213_100,
             ),
             TtsModel(
                 id = "vits-piper-en_US-danny-low",
@@ -66,7 +69,7 @@ internal object TtsModelCatalog {
                 ),
                 type = TtsModelType.VITS,
                 modelUrl = "${NetworkConstants.SHERPA_MODELS_BASE_URL}/vits-piper-en_US-danny-low.tar.bz2",
-                sizeBytes = 67_000_000,
+                sizeBytes = 67_107_780,
             ),
             TtsModel(
                 id = "vits-piper-en_US-joe-medium",
@@ -79,7 +82,7 @@ internal object TtsModelCatalog {
                 ),
                 type = TtsModelType.VITS,
                 modelUrl = "${NetworkConstants.SHERPA_MODELS_BASE_URL}/vits-piper-en_US-joe-medium.tar.bz2",
-                sizeBytes = 67_000_000,
+                sizeBytes = 67_169_394,
             ),
             TtsModel(
                 id = "vits-piper-en_US-john-medium",
@@ -92,7 +95,7 @@ internal object TtsModelCatalog {
                 ),
                 type = TtsModelType.VITS,
                 modelUrl = "${NetworkConstants.SHERPA_MODELS_BASE_URL}/vits-piper-en_US-john-medium.tar.bz2",
-                sizeBytes = 67_000_000,
+                sizeBytes = 67_249_181,
             ),
             TtsModel(
                 id = "vits-piper-en_US-kathleen-low",
@@ -105,7 +108,7 @@ internal object TtsModelCatalog {
                 ),
                 type = TtsModelType.VITS,
                 modelUrl = "${NetworkConstants.SHERPA_MODELS_BASE_URL}/vits-piper-en_US-kathleen-low.tar.bz2",
-                sizeBytes = 67_000_000,
+                sizeBytes = 67_118_360,
             ),
             TtsModel(
                 id = "vits-piper-en_US-kristin-medium",
@@ -118,7 +121,7 @@ internal object TtsModelCatalog {
                 ),
                 type = TtsModelType.VITS,
                 modelUrl = "${NetworkConstants.SHERPA_MODELS_BASE_URL}/vits-piper-en_US-kristin-medium.tar.bz2",
-                sizeBytes = 67_000_000,
+                sizeBytes = 67_259_230,
             ),
             TtsModel(
                 id = "vits-piper-en_US-lessac-medium",
@@ -131,7 +134,7 @@ internal object TtsModelCatalog {
                 ),
                 type = TtsModelType.VITS,
                 modelUrl = "${NetworkConstants.SHERPA_MODELS_BASE_URL}/vits-piper-en_US-lessac-medium.tar.bz2",
-                sizeBytes = 67_000_000,
+                sizeBytes = 67_230_653,
             ),
             TtsModel(
                 id = "vits-piper-en_US-lessac-high",
@@ -144,7 +147,7 @@ internal object TtsModelCatalog {
                 ),
                 type = TtsModelType.VITS,
                 modelUrl = "${NetworkConstants.SHERPA_MODELS_BASE_URL}/vits-piper-en_US-lessac-high.tar.bz2",
-                sizeBytes = 116_000_000,
+                sizeBytes = 115_545_841,
             ),
             TtsModel(
                 id = "vits-piper-en_US-norman-medium",
@@ -157,7 +160,7 @@ internal object TtsModelCatalog {
                 ),
                 type = TtsModelType.VITS,
                 modelUrl = "${NetworkConstants.SHERPA_MODELS_BASE_URL}/vits-piper-en_US-norman-medium.tar.bz2",
-                sizeBytes = 67_000_000,
+                sizeBytes = 67_203_672,
             ),
             TtsModel(
                 id = "kokoro-en-v0_19",
@@ -171,7 +174,7 @@ internal object TtsModelCatalog {
                 ),
                 type = TtsModelType.KOKORO,
                 modelUrl = "${NetworkConstants.SHERPA_MODELS_BASE_URL}/kokoro-en-v0_19.tar.bz2",
-                sizeBytes = 80_000_000,
+                sizeBytes = 319_625_534,
             ),
             TtsModel(
                 id = "matcha-icefall-en_US-ljspeech",
@@ -184,7 +187,7 @@ internal object TtsModelCatalog {
                 ),
                 type = TtsModelType.MATCHA,
                 modelUrl = "${NetworkConstants.SHERPA_MODELS_BASE_URL}/matcha-icefall-en_US-ljspeech.tar.bz2",
-                sizeBytes = 150_000_000,
+                sizeBytes = 76_764_067,
             ),
         )
 }

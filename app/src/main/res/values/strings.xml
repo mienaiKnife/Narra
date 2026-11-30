@@ -136,6 +136,8 @@
     <string name="settings_voices_no_downloaded_models">No downloaded voices yet</string>
     <string name="settings_voices_voice_data">Voice data</string>
     <string name="settings_voices_error">Error: %1$s</string>
+    <string name="settings_voices_error_storage">Not enough free storage: %1$s needed, %2$s available. Free up space and try again</string>
+    <string name="settings_voices_error_storage_generic">Not enough free storage. Free up space and try again</string>
     <string name="settings_voices_pronunciations">Custom pronunciations</string>
     <string name="settings_voices_pronunciations_desc">Program how the AI TTS pronounces words</string>
     <string name="settings_voices_quality_low">Low quality</string>

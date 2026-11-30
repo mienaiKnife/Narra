@@ -16,6 +16,7 @@
 package com.mienaiknife.narra.data.repositories
 
 import android.content.Context
+import android.text.format.Formatter
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
@@ -23,6 +24,7 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.workDataOf
+import com.mienaiknife.narra.R
 import com.mienaiknife.narra.data.NetworkConstants
 import com.mienaiknife.narra.data.local.dao.TtsModelDao
 import com.mienaiknife.narra.data.local.entities.TtsModelEntity
@@ -38,6 +40,7 @@ import com.mienaiknife.narra.utils.Log
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
@@ -51,7 +54,9 @@ import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.FilterInputStream
 import java.io.IOException
+import java.io.InputStream
 import java.security.MessageDigest
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -78,6 +83,32 @@ class ModelRepositoryImpl @Inject constructor(
     private companion object {
         /** Same key separator as the lexicon format, used to build the override revision. */
         const val REVISION_SEPARATOR = "||"
+
+        /**
+         * Free space kept in reserve so a write that lands right after the check can still record
+         * progress and — more importantly — the error that explains the failure.
+         */
+        const val STORAGE_HEADROOM_BYTES = 8L * 1024 * 1024
+
+        /** Minimum progress change reported while extracting; avoids a database write per block. */
+        const val EXTRACTION_PROGRESS_STEP = 0.01f
+
+        /**
+         * Expected extracted size as a multiple of the archive's download size. Measured from the
+         * released bundles: Kokoro 1.155, Piper Amy 1.209, Matcha Icefall 1.200. Used only to
+         * reject downloads that can never fit; the per-entry check during extraction is the
+         * guarantee.
+         */
+        const val ARCHIVE_EXPANSION_RATIO = 1.25f
+
+        const val ARCHIVE_FILE_NAME = "archive.tar.bz2"
+
+        /**
+         * The 2.x frontend reads lexicons instead of espeak-ng, so the bundled `espeak-ng-data`
+         * tree is never opened. Skipping it saves ~18 MB and several hundred file writes per
+         * install.
+         */
+        const val UNUSED_ARCHIVE_SEGMENT = "espeak-ng-data/"
     }
 
     init {
@@ -127,15 +158,16 @@ class ModelRepositoryImpl @Inject constructor(
         )
     }
 
-    override fun cancelDownload(modelId: String) {
-        android.util.Log.i("ModelRepository", "Cancelling download for $modelId")
+    override suspend fun cancelDownload(modelId: String) {
+        Log.i("ModelRepository", "Cancelling download for $modelId")
         workManager.cancelUniqueWork("download_$modelId")
+        // The worker may already be gone (for example it failed while the database was unwritable),
+        // so reset the row here as well instead of relying on its cancellation handler.
+        recordDownloadState(modelId, null)
     }
 
     override suspend fun downloadModel(modelId: String): Result<Unit> = withContext(Dispatchers.IO) {
         android.util.Log.i("ModelRepository", "START downloadModel: $modelId")
-        val filesDirContent = context.filesDir.walkTopDown().joinToString { it.name }
-        android.util.Log.i("ModelRepository", "Current filesDir content: $filesDirContent")
 
         val entity = ttsModelDao.getModelById(modelId) ?: return@withContext Result.failure(NarraError.Model.NotFound())
         val model = entity.toDomain()
@@ -144,6 +176,7 @@ class ModelRepositoryImpl @Inject constructor(
         if (!targetDir.exists()) {
             targetDir.mkdirs()
         }
+        val wasInstalled = model.isDownloaded
 
         try {
             // Ensure progress is at least slightly above 0 so UI shows progress bar immediately
@@ -154,9 +187,9 @@ class ModelRepositoryImpl @Inject constructor(
             val extraFiles = model.extraUrls.toList()
 
             if (isArchive) {
-                val archiveFile = File(targetDir, "archive.tar.bz2")
+                val archiveFile = File(targetDir, ARCHIVE_FILE_NAME)
                 android.util.Log.i("ModelRepository", "Downloading archive: ${model.modelUrl}")
-                downloadFile(model.modelUrl, archiveFile) { progress ->
+                downloadFile(model.modelUrl, archiveFile, ARCHIVE_EXPANSION_RATIO) { progress ->
                     yield()
                     // Download accounts for 0% -> 40% of total progress
                     val overallProgress = progress * 0.40f
@@ -222,21 +255,80 @@ class ModelRepositoryImpl @Inject constructor(
             Result.success(Unit)
         } catch (e: CancellationException) {
             android.util.Log.i("ModelRepository", "Download cancelled for $modelId")
-            ttsModelDao.updateProgress(modelId, 0f)
-            ttsModelDao.updateError(modelId, null)
+            recordDownloadState(modelId, null)
             throw e
         } catch (e: NarraError) {
             android.util.Log.e("ModelRepository", "Failed to download model $modelId", e)
-            ttsModelDao.updateError(modelId, e.message ?: "Unknown error")
+            handleDownloadFailure(modelId, targetDir, wasInstalled, e)
             Result.failure(e)
         } catch (e: Exception) {
             android.util.Log.e("ModelRepository", "Failed to download model $modelId", e)
-            ttsModelDao.updateError(modelId, e.message ?: "Unknown error")
-            Result.failure(NarraError.Model.DownloadFailed(e.message))
+            val error = if (e.isDiskFull()) {
+                NarraError.Storage.DiskFull(context.getString(R.string.settings_voices_error_storage_generic))
+            } else {
+                NarraError.Model.DownloadFailed(e.message)
+            }
+            handleDownloadFailure(modelId, targetDir, wasInstalled, error)
+            Result.failure(error)
         }
     }
 
-    private suspend fun downloadFile(url: String, targetFile: File, onProgress: suspend (Float) -> Unit = {}) {
+    /**
+     * Leaves an install in a state the user can act on: frees staged files when the volume is full,
+     * clears the progress bar, and records the error so the card offers "download" again instead of
+     * showing a spinner nothing is driving.
+     */
+    private suspend fun handleDownloadFailure(
+        modelId: String,
+        targetDir: File,
+        wasInstalled: Boolean,
+        error: Throwable,
+    ) {
+        if (error.isDiskFull()) {
+            try {
+                // An installed model still owns its extracted files, so only drop the archive.
+                if (wasInstalled) {
+                    File(targetDir, ARCHIVE_FILE_NAME).delete()
+                } else {
+                    // The staged archive and any half-extracted tree are only good for reclaiming
+                    // space; the user has to free room before retrying anyway.
+                    targetDir.deleteRecursively()
+                }
+            } catch (cleanup: Exception) {
+                Log.e("ModelRepository", "Could not clean up failed download for $modelId", cleanup)
+            }
+        }
+        recordDownloadState(modelId, error.message ?: "Unknown error")
+    }
+
+    private suspend fun recordDownloadState(modelId: String, message: String?) {
+        // Persisting the failure can itself fail when the volume is full. The worker must still see
+        // the failed result instead of an exception that hides the real cause. NonCancellable keeps
+        // the reset working when this runs from the cancellation path.
+        try {
+            withContext(NonCancellable) {
+                ttsModelDao.updateProgress(modelId, 0f)
+                ttsModelDao.updateError(modelId, message)
+            }
+        } catch (e: Exception) {
+            Log.e("ModelRepository", "Could not record download state for $modelId", e)
+        }
+    }
+
+    /**
+     * Streams [url] into [targetFile], resuming with a Range request when a partial file exists.
+     *
+     * [expansionRatio] is the expected uncompressed size of the payload as a multiple of the
+     * downloaded size. When it is non-zero the free space for the download *and* the later
+     * extraction is checked before any bytes are written, so an archive that cannot possibly fit
+     * does not waste a full download first.
+     */
+    private suspend fun downloadFile(
+        url: String,
+        targetFile: File,
+        expansionRatio: Float = 0f,
+        onProgress: suspend (Float) -> Unit = {},
+    ) {
         var downloadedBytes = if (targetFile.exists()) targetFile.length() else 0L
 
         val request = Request.Builder()
@@ -273,6 +365,10 @@ class ModelRepositoryImpl @Inject constructor(
                 val totalLength = if (isPartial) downloadedBytes + contentLength else contentLength
 
                 Log.d("ModelRepository", "Downloading $url, isPartial: $isPartial, totalLength: $totalLength")
+
+                val remainingBytes = if (totalLength > 0) (totalLength - downloadedBytes).coerceAtLeast(0) else 0L
+                val expansionBytes = (totalLength * expansionRatio).toLong()
+                requireStorage(remainingBytes + expansionBytes + STORAGE_HEADROOM_BYTES, "download $url")
 
                 val bodyStream = body.byteStream()
 
@@ -340,7 +436,7 @@ class ModelRepositoryImpl @Inject constructor(
 
                 val partial = File(lexiconsDir, "$fileName.part")
                 Log.i("ModelRepository", "Downloading lexicon: $url")
-                downloadFile(url, partial, onProgress)
+                downloadFile(url, partial, onProgress = onProgress)
 
                 if (target.exists() && !target.delete()) {
                     throw IOException("Could not replace lexicon: ${target.absolutePath}")
@@ -435,6 +531,13 @@ class ModelRepositoryImpl @Inject constructor(
         return "arpabet-${ArpabetToIpa.VERSION}:${hex.take(16)}"
     }
 
+    /**
+     * Expands [archiveFile] into [targetDir], reporting progress from the compressed bytes consumed
+     * so a single pass is enough (tracking entries required decompressing the archive twice).
+     *
+     * Each entry is checked against the free space reported by its tar header before it is written,
+     * which turns a mid-write `ENOSPC` into a clean [NarraError.Storage.DiskFull].
+     */
     internal suspend fun extractTarBz2(
         archiveFile: File,
         targetDir: File,
@@ -442,28 +545,17 @@ class ModelRepositoryImpl @Inject constructor(
     ) {
         Log.i("ModelRepository", "Extracting ${archiveFile.name} to ${targetDir.absolutePath}")
         val targetCanonicalPath = targetDir.canonicalPath
+        val archiveBytes = archiveFile.length().coerceAtLeast(1L)
         withContext(Dispatchers.IO) {
-            // Pre-scan: count total entries for progress reporting
-            val totalEntries: Int = FileInputStream(archiveFile).use { fis ->
-                BZip2CompressorInputStream(fis).use { bzis ->
-                    TarArchiveInputStream(bzis).use { tais ->
-                        var count = 1
-                        while (tais.nextEntry != null) {
-                            count++
-                        }
-                        count
-                    }
-                }
-            }
-
-            var entriesProcessed = 0
             FileInputStream(archiveFile).use { fis ->
-                BZip2CompressorInputStream(fis).use { bzis ->
+                val countingStream = CountingInputStream(fis)
+                BZip2CompressorInputStream(countingStream).use { bzis ->
                     TarArchiveInputStream(bzis).use { tais ->
                         var entry = tais.nextEntry
+                        var lastReportedProgress = 0f
+                        var skippedEntries = 0
                         while (entry != null) {
                             yield()
-                            Log.i("ModelRepository", "Archive entry: ${entry.name}, isDirectory: ${entry.isDirectory}")
                             val curFile = File(targetDir, entry.name)
 
                             // Path traversal validation (Tar Slip protection)
@@ -472,28 +564,96 @@ class ModelRepositoryImpl @Inject constructor(
                             }
 
                             if (!entry.isDirectory) {
-                                curFile.parentFile?.mkdirs()
-                                Log.i("ModelRepository", "Writing to ${curFile.absolutePath}")
-                                FileOutputStream(curFile).use { fos ->
-                                    // Custom copyTo with yield for cancellation
-                                    val buffer = ByteArray(8192)
-                                    var bytesRead: Int
-                                    while (tais.read(buffer).also { bytesRead = it } != -1) {
-                                        yield()
-                                        fos.write(buffer, 0, bytesRead)
+                                if (entry.name.contains(UNUSED_ARCHIVE_SEGMENT)) {
+                                    // Consume the bytes so the tar stays aligned, but write nothing.
+                                    discardEntryData(tais, entry.size)
+                                    skippedEntries++
+                                } else {
+                                    requireStorage(
+                                        entry.size.coerceAtLeast(0L) + STORAGE_HEADROOM_BYTES,
+                                        "extract ${entry.name}",
+                                    )
+                                    curFile.parentFile?.mkdirs()
+                                    FileOutputStream(curFile).use { fos ->
+                                        // Custom copyTo with yield for cancellation
+                                        val buffer = ByteArray(8192)
+                                        var bytesRead: Int
+                                        while (tais.read(buffer).also { bytesRead = it } != -1) {
+                                            yield()
+                                            fos.write(buffer, 0, bytesRead)
+                                        }
                                     }
                                 }
                             }
+
                             entry = tais.nextEntry
-                            entriesProcessed++
-                            val progress = entriesProcessed.toFloat() / totalEntries
-                            onProgress(progress)
+                            val progress = (countingStream.bytesRead.toFloat() / archiveBytes).coerceIn(0f, 1f)
+                            if (progress - lastReportedProgress >= EXTRACTION_PROGRESS_STEP) {
+                                lastReportedProgress = progress
+                                onProgress(progress)
+                            }
+                        }
+                        if (skippedEntries > 0) {
+                            Log.i(
+                                "ModelRepository",
+                                "Skipped $skippedEntries unused $UNUSED_ARCHIVE_SEGMENT entries",
+                            )
                         }
                     }
                 }
             }
         }
+        onProgress(1f)
     }
+
+    /**
+     * Reads and drops an entry's payload so [TarArchiveInputStream] stays aligned with the next
+     * entry. The bzip2 stream is sequential, so the bytes still decompress; only the disk write and
+     * the resulting file are avoided.
+     */
+    private suspend fun discardEntryData(tais: TarArchiveInputStream, size: Long) {
+        var remaining = size
+        val buffer = ByteArray(8192)
+        while (remaining > 0) {
+            val read = tais.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+            if (read == -1) return
+            remaining -= read
+            yield()
+        }
+    }
+
+    /**
+     * Fails before a write that cannot fit rather than letting the kernel return `ENOSPC` halfway
+     * through a download or a large model file. [STORAGE_HEADROOM_BYTES] stays free so progress and
+     * the error message can still be persisted.
+     */
+    private fun requireStorage(requiredBytes: Long, operation: String) {
+        if (requiredBytes <= 0) return
+        val availableBytes = availableStorageBytes()
+        if (availableBytes >= requiredBytes) return
+        Log.e(
+            "ModelRepository",
+            "Not enough storage for $operation: required=$requiredBytes available=$availableBytes",
+        )
+        throw NarraError.Storage.DiskFull(
+            context.getString(
+                R.string.settings_voices_error_storage,
+                Formatter.formatShortFileSize(context, requiredBytes),
+                Formatter.formatShortFileSize(context, availableBytes),
+            ),
+        )
+    }
+
+    /**
+     * Bytes the models directory can grow into.
+     *
+     * Deliberately [File.usableSpace] rather than `StorageManager.getAllocatableBytes()`:
+     * allocatable subtracts the volume's low-storage warning reserve (~260 MB on a 6 GB volume), so
+     * it reported 8 MB free while the filesystem still had ~268 MB and aborted valid installs. A
+     * write needs real free space; [STORAGE_HEADROOM_BYTES] keeps a little in reserve.
+     */
+    @Suppress("UsableSpace") // getAllocatableBytes() subtracts the low-storage threshold; see above.
+    private fun availableStorageBytes(): Long = modelsDir.usableSpace
 
     private fun findAndMoveModelFiles(targetDir: File) {
         val rootSubDirs = targetDir.listFiles { file -> file.isDirectory } ?: return
@@ -535,4 +695,40 @@ class ModelRepositoryImpl @Inject constructor(
         val targetDir = File(modelsDir, modelId)
         if (targetDir.exists()) targetDir.absolutePath else null
     }
+}
+
+/**
+ * Counts bytes pulled from the compressed archive so extraction progress can be reported without
+ * decompressing the whole archive once just to size the work.
+ */
+private class CountingInputStream(input: InputStream) : FilterInputStream(input) {
+    var bytesRead: Long = 0
+        private set
+
+    override fun read(): Int = super.read().also { if (it != -1) bytesRead++ }
+
+    override fun read(
+        buffer: ByteArray,
+        offset: Int,
+        length: Int,
+    ): Int = super.read(buffer, offset, length).also { if (it > 0) bytesRead += it }
+}
+
+/**
+ * Best-effort detection of a full volume for failures that escaped [ModelRepositoryImpl]'s
+ * free-space checks, for example when another process fills the disk in between. Structured checks
+ * run first; the message/class-name fallbacks exist because the framework throws several unrelated
+ * exception types (`ENOSPC`, SQLCipher's `SQLiteFullException`) for the same condition.
+ */
+internal fun Throwable.isDiskFull(): Boolean {
+    var current: Throwable? = this
+    var depth = 0
+    while (current != null && depth < 8) {
+        if (current is NarraError.Storage.DiskFull) return true
+        if (current.javaClass.simpleName == "SQLiteFullException") return true
+        if (current.message?.contains("ENOSPC", ignoreCase = true) == true) return true
+        current = current.cause
+        depth++
+    }
+    return false
 }

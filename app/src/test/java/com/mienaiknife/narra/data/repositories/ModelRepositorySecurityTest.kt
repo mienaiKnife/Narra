@@ -18,6 +18,7 @@ package com.mienaiknife.narra.data.repositories
 import android.content.Context
 import androidx.work.WorkManager
 import com.mienaiknife.narra.data.local.dao.TtsModelDao
+import com.mienaiknife.narra.domain.NarraError
 import com.mienaiknife.narra.domain.models.CustomPronunciation
 import com.mienaiknife.narra.domain.repository.CustomPronunciationRepository
 import kotlinx.coroutines.flow.Flow
@@ -37,15 +38,19 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.verify
 import org.mockito.Mockito.`when`
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 
 class ModelRepositorySecurityTest {
     @get:Rule
     val tempFolder = TemporaryFolder()
 
     private lateinit var repository: ModelRepositoryImpl
+    private lateinit var dao: TtsModelDao
+    private lateinit var workManager: WorkManager
     private lateinit var targetDir: File
     private lateinit var filesDir: File
     private val pronunciations = FakeCustomPronunciationRepository()
@@ -53,14 +58,14 @@ class ModelRepositorySecurityTest {
     @Before
     fun setUp() {
         val mockContext = mock(Context::class.java)
-        val mockDao = mock(TtsModelDao::class.java)
+        dao = mock(TtsModelDao::class.java)
         val mockClient = mock(OkHttpClient::class.java)
-        val mockWorkManager = mock(WorkManager::class.java)
+        workManager = mock(WorkManager::class.java)
 
         filesDir = tempFolder.newFolder("files")
         `when`(mockContext.filesDir).thenReturn(filesDir)
 
-        repository = ModelRepositoryImpl(mockContext, mockDao, mockClient, mockWorkManager, pronunciations)
+        repository = ModelRepositoryImpl(mockContext, dao, mockClient, workManager, pronunciations)
         targetDir = tempFolder.newFolder("target")
     }
 
@@ -184,6 +189,84 @@ class ModelRepositorySecurityTest {
         val extractedFile = File(targetDir, "model.onnx")
         org.junit.Assert.assertTrue(extractedFile.exists())
         org.junit.Assert.assertEquals("model content", extractedFile.readText())
+    }
+
+    @Test
+    fun `extractTarBz2 reports progress in order and finishes at 100 percent`() = runBlocking {
+        val archiveFile = tempFolder.newFile("progress.tar.bz2")
+
+        FileOutputStream(archiveFile).use { fos ->
+            BZip2CompressorOutputStream(fos).use { bzos ->
+                TarArchiveOutputStream(bzos).use { tos ->
+                    for (name in listOf("first.onnx", "second.onnx")) {
+                        val content = ByteArray(64 * 1024) { it.toByte() }
+                        val entry = TarArchiveEntry(name)
+                        entry.size = content.size.toLong()
+                        tos.putArchiveEntry(entry)
+                        tos.write(content)
+                        tos.closeArchiveEntry()
+                    }
+                }
+            }
+        }
+
+        val reported = mutableListOf<Float>()
+        repository.extractTarBz2(archiveFile, targetDir) { reported += it }
+
+        assertTrue("progress must be reported", reported.isNotEmpty())
+        assertEquals(1f, reported.last(), 0f)
+        assertTrue(
+            "progress must never move backwards",
+            reported.zipWithNext().all { (previous, next) -> next >= previous },
+        )
+        assertEquals(64 * 1024, File(targetDir, "second.onnx").length().toInt())
+    }
+
+    @Test
+    fun `extractTarBz2 skips the unused espeak-ng-data tree`() = runBlocking {
+        val archiveFile = tempFolder.newFile("bundle.tar.bz2")
+
+        FileOutputStream(archiveFile).use { fos ->
+            BZip2CompressorOutputStream(fos).use { bzos ->
+                TarArchiveOutputStream(bzos).use { tos ->
+                    val entries = mapOf(
+                        "bundle/model.onnx" to "model content".toByteArray(),
+                        "bundle/espeak-ng-data/en_dict" to ByteArray(4096) { it.toByte() },
+                    )
+                    for ((name, content) in entries) {
+                        val entry = TarArchiveEntry(name)
+                        entry.size = content.size.toLong()
+                        tos.putArchiveEntry(entry)
+                        tos.write(content)
+                        tos.closeArchiveEntry()
+                    }
+                }
+            }
+        }
+
+        val reported = mutableListOf<Float>()
+        repository.extractTarBz2(archiveFile, targetDir) { reported += it }
+
+        assertEquals("model content", File(targetDir, "bundle/model.onnx").readText())
+        assertFalse(File(targetDir, "bundle/espeak-ng-data/en_dict").exists())
+        assertEquals(1f, reported.last(), 0f)
+    }
+
+    @Test
+    fun `cancelDownload cancels the worker and resets the row`() = runBlocking {
+        repository.cancelDownload("kokoro-en-v0_19")
+
+        verify(workManager).cancelUniqueWork("download_kokoro-en-v0_19")
+        verify(dao).updateProgress("kokoro-en-v0_19", 0f)
+        verify(dao).updateError("kokoro-en-v0_19", null)
+    }
+
+    @Test
+    fun `isDiskFull recognises space exhaustion through the cause chain`() {
+        assertTrue(NarraError.Storage.DiskFull("full").isDiskFull())
+        assertTrue(IOException("write failed: ENOSPC (No space left on device)").isDiskFull())
+        assertTrue(RuntimeException("wrapped", IOException("ENOSPC")).isDiskFull())
+        assertFalse(IOException("connection reset by peer").isDiskFull())
     }
 
     private class FakeCustomPronunciationRepository(

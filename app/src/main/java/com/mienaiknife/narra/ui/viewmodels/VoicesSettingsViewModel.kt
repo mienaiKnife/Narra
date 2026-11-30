@@ -122,7 +122,9 @@ class VoicesSettingsViewModel @Inject constructor(
     }
 
     fun cancelDownload(modelId: String) {
-        modelRepository.cancelDownload(modelId)
+        viewModelScope.launch {
+            modelRepository.cancelDownload(modelId)
+        }
     }
 
     fun clearErrorMessage() {

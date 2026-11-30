@@ -29,5 +29,7 @@ internal fun Throwable?.isRetryable(): Boolean = when (this) {
     is NarraError.Model.DownloadFailed -> true
     is NarraError.Unknown -> true
     is IOException -> true
+    // Retrying cannot free disk space, and each attempt would fail after re-downloading.
+    is NarraError.Storage.DiskFull -> false
     else -> false
 }

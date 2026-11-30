@@ -37,6 +37,7 @@ class WorkerRetryTest {
         assertFalse(NarraError.Content.InvalidFeed().isRetryable())
         assertFalse(NarraError.Content.ParsingFailed().isRetryable())
         assertFalse(NarraError.Storage.AccessDenied("no").isRetryable())
+        assertFalse(NarraError.Storage.DiskFull("full").isRetryable())
         assertFalse(
             NarraError.PartialRefresh(
                 failedFeeds = listOf(NarraError.PartialRefresh.FeedFailure("Feed", "https://example.com/feed")),

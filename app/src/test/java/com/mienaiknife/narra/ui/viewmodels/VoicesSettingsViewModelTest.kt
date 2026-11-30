@@ -148,9 +148,10 @@ class VoicesSettingsViewModelTest {
     }
 
     @Test
-    fun `download and cancel delegate to the model repository`() {
+    fun `download and cancel delegate to the model repository`() = runTest {
         viewModel.downloadModel("vits-piper-en_US-amy-low")
         viewModel.cancelDownload("vits-piper-en_US-amy-low")
+        advanceUntilIdle()
 
         verify(modelRepository).enqueueDownload("vits-piper-en_US-amy-low")
         verify(modelRepository).cancelDownload("vits-piper-en_US-amy-low")

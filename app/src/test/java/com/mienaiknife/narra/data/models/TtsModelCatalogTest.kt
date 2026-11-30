@@ -47,4 +47,11 @@ class TtsModelCatalogTest {
         val ids = TtsModelCatalog.defaultModels.map { it.id }
         assertEquals(ids.size, ids.distinct().size)
     }
+
+    @Test
+    fun `every shipped model declares its download size`() {
+        TtsModelCatalog.defaultModels.forEach { model ->
+            assertTrue("${model.id} must declare the size of its download", model.sizeBytes > 0)
+        }
+    }
 }
