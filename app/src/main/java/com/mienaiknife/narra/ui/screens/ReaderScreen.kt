@@ -69,6 +69,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
@@ -95,6 +96,7 @@ import com.mienaiknife.narra.ui.components.narraTextFieldColors
 import com.mienaiknife.narra.ui.screens.reader.ReaderContentList
 import com.mienaiknife.narra.ui.screens.reader.ReaderPlaybackControls
 import com.mienaiknife.narra.ui.screens.reader.ReaderTopBar
+import com.mienaiknife.narra.ui.screens.reader.estimatedHeightHint
 import com.mienaiknife.narra.ui.theme.DEFAULT_LINE_SPACING
 import com.mienaiknife.narra.ui.theme.LocalNarraSpacing
 import com.mienaiknife.narra.ui.theme.NarraTheme
@@ -213,11 +215,19 @@ fun ReaderContent(
     var isSleepTimerSheetVisible by remember { mutableStateOf(false) }
     var isSearchSheetVisible by remember { mutableStateOf(false) }
 
+    // The scrollbar track runs between the reader's own bars. Their heights depend on the status
+    // and navigation bar insets, the article title and the tablet layout, so measure them instead
+    // of guessing. AnimatedVisibility stops reporting once a bar has faded out, which keeps the
+    // track in place while the controls are hidden.
+    var topBarHeight by remember { mutableStateOf(0.dp) }
+    var playbackControlsHeight by remember { mutableStateOf(0.dp) }
+
     val context = LocalContext.current
     val view = LocalView.current
     val isPreview = LocalInspectionMode.current
     val windowInfo = LocalWindowInfo.current
     val density = LocalDensity.current
+    val spacing = LocalNarraSpacing.current
 
     // Estimate the scroll offset needed to center the paragraph on the first frame.
     // This reduces flicker before the actual word measurement is available.
@@ -233,6 +243,10 @@ fun ReaderContent(
         initialFirstVisibleItemIndex = currentParagraphIndex,
         initialFirstVisibleItemScrollOffset = initialScrollOffset,
     )
+
+    // The reader mixes headings, paragraphs, rules, tables and images, so the scrollbar needs a
+    // per-block height estimate for the blocks it has not laid out yet.
+    val itemSizeHints = remember(blocks) { blocks.map { it.estimatedHeightHint() } }
 
     val isAtTop by remember {
         derivedStateOf {
@@ -326,7 +340,11 @@ fun ReaderContent(
         )
 
         ReaderTopBar(
-            modifier = Modifier.align(Alignment.TopCenter),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .onGloballyPositioned { coordinates ->
+                    topBarHeight = with(density) { coordinates.size.height.toDp() }
+                },
             article = article,
             isControlsVisible = isControlsVisible,
             onBack = onBack,
@@ -339,7 +357,11 @@ fun ReaderContent(
         )
 
         ReaderPlaybackControls(
-            modifier = Modifier.align(Alignment.BottomCenter),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .onGloballyPositioned { coordinates ->
+                    playbackControlsHeight = with(density) { coordinates.size.height.toDp() }
+                },
             uiState = uiState,
             isControlsVisible = isControlsVisible,
             onTogglePlayPause = onTogglePlayPause,
@@ -351,7 +373,9 @@ fun ReaderContent(
 
         NarraScrollbar(
             lazyListState = scrollState,
-            verticalPadding = 120.dp,
+            topPadding = topBarHeight + spacing.inlineGap,
+            bottomPadding = playbackControlsHeight + spacing.inlineGap,
+            itemSizeHints = itemSizeHints,
             onInteraction = {
                 isFollowing = false
                 isControlsVisible = true
