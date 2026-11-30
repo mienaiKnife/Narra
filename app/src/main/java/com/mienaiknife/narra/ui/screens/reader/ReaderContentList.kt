@@ -101,6 +101,7 @@ private data class CenteringTarget(
     val wordY: Float,
     val wordYIndex: Int,
     val isFollowing: Boolean,
+    val topPadding: Dp,
 )
 
 @Composable
@@ -130,6 +131,9 @@ fun ReaderContentList(
 
     val latestUiState by rememberUpdatedState(uiState)
     val latestIsFollowing by rememberUpdatedState(isFollowing)
+    // The content padding grows once the top bar has been measured, so the centring maths has to
+    // read the current padding instead of the one captured when the effect started.
+    val latestTopPadding by rememberUpdatedState(topPadding)
 
     val isDragged by scrollState.interactionSource.collectIsDraggedAsState()
     LaunchedEffect(isDragged) {
@@ -151,6 +155,7 @@ fun ReaderContentList(
                 wordY = currentWordYInItem,
                 wordYIndex = currentWordYIndex,
                 isFollowing = latestIsFollowing,
+                topPadding = latestTopPadding,
             )
         }
             .distinctUntilChanged()
@@ -170,8 +175,21 @@ fun ReaderContentList(
                 // Calculate the scroll offset to center the word. The list's top content padding
                 // shifts items down by topPadding, so it must be included for every index:
                 // itemOnScreenY = -scrollOffset + topPadding + wordY.
-                val topPaddingPx = with(density) { topPadding.toPx() }
+                val topPaddingPx = with(density) { target.topPadding.toPx() }
                 val targetScrollOffset = (topPaddingPx + wordY - targetViewportY).toInt()
+
+                // A positive offset scrolls the current paragraph up, and the list paints under
+                // the top bar, so its first line would be clipped by the bar. While the opening
+                // position is still being settled, keep the paragraph's top at the content padding
+                // unless the word would otherwise end up behind the playback controls. Once the
+                // settle is done, playback keeps centring the current word as before.
+                val bottomOfReadingAreaPx = viewportHeight - with(density) { bottomPadding.toPx() }
+                val settleScrollOffset =
+                    if (targetScrollOffset > 0 && topPaddingPx + wordY <= bottomOfReadingAreaPx) {
+                        0
+                    } else {
+                        targetScrollOffset
+                    }
 
                 if (visibleItem != null && target.wordYIndex == target.paragraphIndex) {
                     val currentWordViewportY = visibleItem.offset - layoutInfo.viewportStartOffset + wordY
@@ -179,7 +197,7 @@ fun ReaderContentList(
 
                     if (kotlin.math.abs(delta) > with(density) { 2.dp.toPx() }) {
                         if (isInitialScroll) {
-                            scrollState.scrollToItem(target.paragraphIndex, targetScrollOffset)
+                            scrollState.scrollToItem(target.paragraphIndex, settleScrollOffset)
                             if (wordY > 0) isInitialScroll = false
                         } else {
                             scrollState.animateScrollBy(
@@ -195,7 +213,7 @@ fun ReaderContentList(
                     }
                 } else {
                     if (isInitialScroll) {
-                        scrollState.scrollToItem(target.paragraphIndex, targetScrollOffset)
+                        scrollState.scrollToItem(target.paragraphIndex, settleScrollOffset)
                         if (wordY > 0) {
                             isInitialScroll = false
                         }
@@ -206,7 +224,24 @@ fun ReaderContentList(
             }
     }
 
-    val articleSemanticsDesc = pluralStringResource(R.plurals.home_article_semantics_desc, 0, article.title, article.source, 0)
+    // TalkBack hears the article's progress as a percentage. Read it from the playback position,
+    // which is the source the reader's own progress bar uses; the stored article progress is only
+    // as fresh as the last persistence, so it is the fallback until the player reports a duration.
+    val completionPercent = remember(uiState.currentPosition, uiState.duration, article.progress) {
+        val progress = if (uiState.duration > 0) {
+            uiState.currentPosition.toFloat() / uiState.duration.toFloat()
+        } else {
+            article.progress ?: 0f
+        }
+        (progress * 100).toInt().coerceIn(0, 100)
+    }
+    val articleSemanticsDesc = pluralStringResource(
+        R.plurals.home_article_semantics_desc,
+        completionPercent,
+        article.title,
+        article.source,
+        completionPercent,
+    )
 
     LazyColumn(
         state = scrollState,

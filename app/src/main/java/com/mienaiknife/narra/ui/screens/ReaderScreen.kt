@@ -221,6 +221,12 @@ fun ReaderContent(
     // track in place while the controls are hidden.
     var topBarHeight by remember { mutableStateOf(0.dp) }
     var playbackControlsHeight by remember { mutableStateOf(0.dp) }
+    // The top bar is an overlay: the list paints underneath it, so the top content padding is what
+    // keeps the first line out of the bar. The bar grows with the status bar inset and the reader
+    // font scale, so remember the largest height it has measured, never less than the design value.
+    // Keeping the largest also stops the prose from reflowing while the system bars hide with the
+    // controls.
+    var readerTopPadding by remember { mutableStateOf(ReaderTopPadding) }
 
     val context = LocalContext.current
     val view = LocalView.current
@@ -234,7 +240,9 @@ fun ReaderContent(
     val initialScrollOffset = remember(article.id) {
         val screenHeightPx = windowInfo.containerSize.height.toFloat()
         val targetViewportY = screenHeightPx * 0.5f
-        val topPaddingPx = with(density) { ReaderTopPadding.toPx() }
+        val topPaddingPx = with(density) { readerTopPadding.toPx() }
+        // The offset is measured inside the list, after its top content padding, so the current
+        // paragraph's top sits at topPaddingPx - offset on screen.
         // topPaddingPx - offset = targetViewportY => offset = topPaddingPx - targetViewportY
         (topPaddingPx - targetViewportY).toInt()
     }
@@ -302,7 +310,15 @@ fun ReaderContent(
                 awaitEachGesture {
                     // React once per gesture (on pointer down) instead of on every pointer event,
                     // so dragging does not churn state on each move.
-                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    // The Initial pass runs before the paragraphs below, which seek to the tapped
+                    // word from the Main pass. A tap that only brings the hidden controls back must
+                    // not also move playback into the word under the finger, so it consumes the
+                    // down event before any of those detectors see it. Subsequent moves are left
+                    // alone, so a drag that starts while the controls are hidden still scrolls.
+                    if (!isControlsVisible) {
+                        down.consume()
+                    }
                     isControlsVisible = true
                     lastInteractionTrigger++
                 }
@@ -318,7 +334,7 @@ fun ReaderContent(
             readerFontFamily = readerFontFamily,
             readerFontSize = readerFontSize,
             lineSpacing = lineSpacing,
-            topPadding = ReaderTopPadding,
+            topPadding = readerTopPadding,
             bottomPadding = ReaderBottomPadding,
             isFollowing = isFollowing,
             onFollowingChange = { isFollowing = it },
@@ -343,7 +359,9 @@ fun ReaderContent(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .onGloballyPositioned { coordinates ->
-                    topBarHeight = with(density) { coordinates.size.height.toDp() }
+                    val height = with(density) { coordinates.size.height.toDp() }
+                    topBarHeight = height
+                    readerTopPadding = maxOf(readerTopPadding, height + spacing.inlineGap)
                 },
             article = article,
             isControlsVisible = isControlsVisible,
