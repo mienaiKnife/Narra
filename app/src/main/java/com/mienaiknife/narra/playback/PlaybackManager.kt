@@ -168,7 +168,10 @@ class PlaybackManager @Inject constructor(
             ) {
                 _currentParagraphIndex.value = ttsPlayer.getParagraphIndex()
                 _currentWordRange.value = ttsPlayer.getWordRange()
-                _currentPosition.value = ttsPlayer.currentPosition
+                // Take the position from the callback: reading `currentPosition` here can still
+                // return the previous state's value, which left the reader's clock stale (and
+                // unchanged after a seek while paused) even though the player had moved.
+                _currentPosition.value = newPosition.contentPositionMs
                 updateProgress()
             }
 

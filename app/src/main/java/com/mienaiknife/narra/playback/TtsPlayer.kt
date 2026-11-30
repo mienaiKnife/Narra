@@ -121,7 +121,21 @@ class TtsPlayer @Inject constructor(
     private var _pauseForInterruptions = true
     private var _pauseOnDisconnect = true
     private var isDucking = false
-    private var lastEnqueuedUtteranceId: String? = null
+
+    /**
+     * Estimated real-time duration/position mapping for the loaded article. Rebuilt whenever the
+     * paragraph list changes; see [PlaybackTimeline] for why the unit has to be real milliseconds.
+     */
+    private var timeline = PlaybackTimeline(emptyList())
+
+    /**
+     * Keeps only a small window of paragraphs queued ahead of playback instead of the whole
+     * article; see [ParagraphLookAhead] and [PARAGRAPH_LOOK_AHEAD].
+     */
+    private var paragraphLookAhead = ParagraphLookAhead(
+        paragraphCount = 0,
+        lookAhead = PARAGRAPH_LOOK_AHEAD,
+    )
 
     private var _seekForwardIncrement = 15000L
     private var _seekBackIncrement = 15000L
@@ -188,10 +202,13 @@ class TtsPlayer @Inject constructor(
                     }
                     isEngineSpeaking = false
                     val index = state.utteranceId.toIntOrNull()
-                    if (index != null && index != currentParagraphIndex) {
-                        currentParagraphIndex = index
-                        resumeWordOffset = 0
-                        currentWordRange = null
+                    if (index != null) {
+                        if (index != currentParagraphIndex) {
+                            currentParagraphIndex = index
+                            resumeWordOffset = 0
+                            currentWordRange = null
+                        }
+                        queueParagraphsAhead(index)
                     }
                     throttleInvalidateState()
                 }
@@ -228,6 +245,7 @@ class TtsPlayer @Inject constructor(
                             }
                         }
                         resumeWordOffset = ttsStart
+                        queueParagraphsAhead(index)
                         throttleInvalidateState()
                     }
                 }
@@ -236,7 +254,10 @@ class TtsPlayer @Inject constructor(
                     currentWordRange = null
                     val index = state.utteranceId.toIntOrNull()
                     if (_playWhenReady && _playbackState == STATE_READY && !isPreparing) {
-                        if (index != null && index.toString() == lastEnqueuedUtteranceId) {
+                        // The look-ahead window means the queue is never pre-filled with the whole
+                        // article, so "the article ended" is "this was the last paragraph", not
+                        // "this was the last request I enqueued".
+                        if (index != null && index == paragraphs.lastIndex) {
                             _playbackState = STATE_ENDED
                             _playWhenReady = false
                             releasePlaybackResources()
@@ -310,7 +331,10 @@ class TtsPlayer @Inject constructor(
                 (0 until itemsToUse.size).map { i ->
                     val item = itemsToUse[i]
                     val durationUs = if (i == currentItemIndex && paragraphs.isNotEmpty()) {
-                        paragraphs.size * 1000000L
+                        // Real-time estimate, in the same unit as the reported position. Media3
+                        // resolves relative seeks by adding milliseconds to that position, so a
+                        // unit mismatch makes "forward 30 s" jump by paragraphs.
+                        timeline.totalDurationMs * 1000L
                     } else {
                         C.TIME_UNSET
                     }
@@ -327,14 +351,7 @@ class TtsPlayer @Inject constructor(
             emptyList()
         }
 
-        val currentPositionMs = if (currentParagraphIndex >= 0 && currentParagraphIndex < paragraphs.size) {
-            val paragraph = paragraphs[currentParagraphIndex]
-            val paragraphLength = paragraph.text.length
-            val progress = if (paragraphLength > 0) (resumeWordOffset.toFloat() / paragraphLength.toFloat()).coerceIn(0f, 1f) else 0f
-            (currentParagraphIndex * 1000L + (progress * 1000L).toLong())
-        } else {
-            0L
-        }
+        val currentPositionMs = timeline.positionMs(currentParagraphIndex, resumeWordOffset)
 
         val currentPlaybackState = if (_playerError != null) {
             STATE_IDLE
@@ -443,6 +460,8 @@ class TtsPlayer @Inject constructor(
         ttsEngine.stop()
         releasePlaybackResources()
         paragraphs = emptyList()
+        timeline = PlaybackTimeline(emptyList())
+        paragraphLookAhead = ParagraphLookAhead(paragraphCount = 0, lookAhead = PARAGRAPH_LOOK_AHEAD)
         currentParagraphIndex = 0
         resumeWordOffset = 0
         baseWordOffset = 0
@@ -467,7 +486,12 @@ class TtsPlayer @Inject constructor(
     }
 
     override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> {
-        if (mediaItemIndex != currentItemIndex) {
+        // Media3 reports an ignored seek (for example "previous" with no previous item) as
+        // INDEX_UNSET/TIME_UNSET together; there is nothing to do rather than skip the article.
+        if (mediaItemIndex == C.INDEX_UNSET && positionMs == C.TIME_UNSET) {
+            return Futures.immediateVoidFuture()
+        }
+        if (mediaItemIndex != C.INDEX_UNSET && mediaItemIndex != currentItemIndex) {
             if (mediaItemIndex > currentItemIndex) {
                 onSkipNext?.invoke()
             } else {
@@ -475,24 +499,44 @@ class TtsPlayer @Inject constructor(
             }
             return Futures.immediateVoidFuture()
         }
-        seekToPosition(positionMs)
+        // Relative commands are resolved against the position Media3 reports, which is a smoothed
+        // extrapolation of ours. Recomputing from the paragraph/word we are actually on keeps a
+        // 30 s skip from drifting when the two estimates disagree.
+        val targetMs = when (seekCommand) {
+            Player.COMMAND_SEEK_FORWARD -> currentEstimatedPositionMs() + _seekForwardIncrement
+            Player.COMMAND_SEEK_BACK -> (currentEstimatedPositionMs() - _seekBackIncrement).coerceAtLeast(0L)
+            else -> if (positionMs == C.TIME_UNSET) 0L else positionMs
+        }
+        Log.d(
+            "TtsPlayer",
+            "handleSeek: command=$seekCommand media3Position=$positionMs " +
+                "ourPosition=${currentEstimatedPositionMs()} target=$targetMs",
+        )
+        seekToPosition(targetMs)
         invalidateState()
         return Futures.immediateVoidFuture()
     }
 
+    private fun currentEstimatedPositionMs(): Long = timeline.positionMs(currentParagraphIndex, resumeWordOffset)
+
     private fun seekToPosition(positionMs: Long) {
         if (paragraphs.isEmpty()) return
-        val totalMs = paragraphs.size * 1000L
-        val clampedPos = positionMs.coerceIn(0, totalMs - 1)
-        val pIndex = (clampedPos / 1000).toInt().coerceIn(0, paragraphs.size - 1)
-        val progress = (clampedPos % 1000) / 1000f
-        val speakable = paragraphs[pIndex]
-        val wordOffset = (progress * speakable.text.length).toInt()
+        // Paragraph- and word-accurate: the timeline converts the real-time target into a paragraph
+        // plus a character offset, and [PlaybackTimeline.locate] snaps that offset to a word start
+        // so the engine is never handed half a word ("eading" for "reading").
+        val location = timeline.locate(positionMs)
+        val pIndex = location.paragraphIndex.coerceIn(0, paragraphs.lastIndex)
+        Log.d(
+            "TtsPlayer",
+            "seekToPosition: target=$positionMs -> paragraph=$pIndex offset=${location.charOffset} " +
+                "reported=${timeline.positionMs(pIndex, location.charOffset)}",
+        )
         currentParagraphIndex = pIndex
-        resumeWordOffset = wordOffset
+        resumeWordOffset = location.charOffset
+        val speakable = paragraphs[pIndex]
         val text = speakable.text
         if (text.isNotEmpty()) {
-            val start = wordOffset.coerceIn(0, text.length - 1)
+            val start = location.charOffset.coerceIn(0, text.length - 1)
             var end = start
             while (end < text.length && !text[end].isHighlightWordSeparator()) {
                 end++
@@ -528,7 +572,6 @@ class TtsPlayer @Inject constructor(
         isEngineSpeaking = false
         noisyAudioReceiver.unregister()
         powerLockManager.releaseLocks()
-        lastEnqueuedUtteranceId = null
     }
 
     private fun resumeInternal() {
@@ -563,8 +606,12 @@ class TtsPlayer @Inject constructor(
         Log.d("TtsPlayer", "speak() called: title=${article.title}, paragraphs=${parsedParagraphs.size}, playWhenReady=$playWhenReady")
         ttsEngine.stop()
         isEngineSpeaking = false
-        lastEnqueuedUtteranceId = null
         paragraphs = parsedParagraphs
+        timeline = PlaybackTimeline(parsedParagraphs.map { it.text })
+        paragraphLookAhead = ParagraphLookAhead(
+            paragraphCount = parsedParagraphs.size,
+            lookAhead = PARAGRAPH_LOOK_AHEAD,
+        )
         if (paragraphs.isEmpty()) {
             _playbackState = STATE_ENDED
             invalidateState()
@@ -601,11 +648,14 @@ class TtsPlayer @Inject constructor(
         _playbackState = STATE_READY
         currentParagraphIndex = article.currentParagraphIndex.coerceIn(0, paragraphs.size - 1).takeIf { paragraphs.isNotEmpty() } ?: 0
         val originalOffset = article.currentWordOffset.coerceAtLeast(0)
-        resumeWordOffset = paragraphs.getOrNull(currentParagraphIndex)?.mapOriginalToTts(originalOffset) ?: originalOffset
+        val savedOffset = paragraphs.getOrNull(currentParagraphIndex)?.mapOriginalToTts(originalOffset) ?: originalOffset
         if (currentParagraphIndex in paragraphs.indices) {
             val speakable = paragraphs[currentParagraphIndex]
             val text = speakable.text
-            val ttsStart = resumeWordOffset.coerceIn(0, text.length.let { if (it > 0) it - 1 else 0 })
+            // A persisted offset can land inside a word; snap it so the reported position and the
+            // resume point agree with a whole word.
+            val ttsStart = if (text.isEmpty()) 0 else snapToWordStart(text, savedOffset)
+            resumeWordOffset = ttsStart
             if (text.isNotEmpty()) {
                 var ttsEnd = ttsStart
                 while (ttsEnd < text.length && !text[ttsEnd].isHighlightWordSeparator()) {
@@ -616,6 +666,7 @@ class TtsPlayer @Inject constructor(
                 currentWordRange = null
             }
         } else {
+            resumeWordOffset = savedOffset
             currentWordRange = null
         }
         _playWhenReady = playWhenReady
@@ -670,7 +721,6 @@ class TtsPlayer @Inject constructor(
 
     fun speakAnnouncement(text: String) {
         powerLockManager.acquireLocks()
-        lastEnqueuedUtteranceId = null
         if (audioFocusManager.requestAudioFocus() == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
             ttsEngine.speak(text, "announcement")
         }
@@ -681,33 +731,43 @@ class TtsPlayer @Inject constructor(
         audioFocusManager.abandonAudioFocus()
         noisyAudioReceiver.unregister()
         powerLockManager.releaseLocks()
-        lastEnqueuedUtteranceId = null
     }
 
+    /**
+     * Starts playback at [startIndex] from character [wordOffset] and primes the look-ahead window.
+     *
+     * Only [PARAGRAPH_LOOK_AHEAD] paragraphs beyond [startIndex] are enqueued: every queued
+     * paragraph becomes buffered PCM inside the engine, so enqueueing the whole article makes a long
+     * article synthesize minutes ahead of playback (CPU pegged, native heap past 1 GB). The window
+     * is extended by [queueParagraphsAhead] as playback advances.
+     */
     private fun speakCurrentFrom(startIndex: Int, wordOffset: Int = 0) {
-        baseWordOffset = wordOffset
+        if (startIndex !in paragraphs.indices) return
+        val speakable = paragraphs[startIndex]
+        // Never resume mid-word: the engine would synthesize the fragment ("eading" for "reading").
+        val start = if (speakable.text.isEmpty()) 0 else snapToWordStart(speakable.text, wordOffset)
+        baseWordOffset = start
         currentParagraphIndex = startIndex
-        resumeWordOffset = wordOffset
+        resumeWordOffset = start
         currentWordRange = null
-        for (i in startIndex until paragraphs.size) {
-            val speakable = paragraphs[i]
-            val text = if (i == startIndex && wordOffset > 0 && wordOffset < speakable.text.length) {
-                speakable.text.substring(wordOffset)
-            } else {
-                speakable.text
-            }
-            if (i == startIndex) {
-                ttsEngine.speak(text, i.toString())
-            } else {
-                ttsEngine.enqueue(text, i.toString())
-            }
+        val text = if (start > 0) speakable.text.substring(start) else speakable.text
+        ttsEngine.speak(text, startIndex.toString())
+        paragraphLookAhead.onSpeak(startIndex)
+        queueParagraphsAhead(startIndex)
+    }
+
+    /** Enqueues the paragraphs that are missing from the look-ahead window anchored at [anchor]. */
+    private fun queueParagraphsAhead(anchor: Int) {
+        val range = paragraphLookAhead.pendingFrom(anchor)
+        if (range.isEmpty()) return
+        for (index in range) {
+            val speakable = paragraphs.getOrNull(index) ?: continue
+            ttsEngine.enqueue(speakable.text, index.toString())
         }
-        lastEnqueuedUtteranceId = if (paragraphs.isNotEmpty()) (paragraphs.size - 1).toString() else null
     }
 
     fun seekToWord(paragraphIndex: Int, wordRange: IntRange, playWhenReady: Boolean = true) {
         if (paragraphIndex in paragraphs.indices) {
-            lastEnqueuedUtteranceId = null
             ttsEngine.stop()
             currentParagraphIndex = paragraphIndex
             currentWordRange = wordRange
@@ -762,5 +822,173 @@ class TtsPlayer @Inject constructor(
     private companion object {
         const val VOLUME_FULL = 1.0f
         const val VOLUME_DUCKED = 0.2f
+
+        /**
+         * Paragraphs kept queued beyond the one being heard. Every queued paragraph is synthesized
+         * into buffered PCM, so this is the memory ceiling of a long article: with a window of two,
+         * the next paragraph is already ready before the current one ends, while the article never
+         * synthesizes more than a couple of paragraphs ahead. Raising it smooths playback of very
+         * short paragraphs on slow models at the cost of memory; lowering it to one risks a gap
+         * between paragraphs because Kokoro can take a few seconds per paragraph.
+         */
+        const val PARAGRAPH_LOOK_AHEAD = 2
+    }
+}
+
+/**
+ * Estimated spoken pace used to map paragraph progress to a real-time position: 400 ms per word is
+ * a comfortable ~150 words per minute podcast cadence. An estimate only makes seek targets and the
+ * progress bar approximate; it never changes which words are spoken.
+ */
+internal const val ESTIMATED_MS_PER_WORD = 400L
+
+/** Floor for a paragraph's estimate so an empty paragraph still occupies a seekable slice. */
+internal const val MIN_PARAGRAPH_ESTIMATE_MS = 400L
+
+/** Words in [text], counted with the same separators the word highlighter uses. */
+internal fun estimateWordCount(text: String): Int {
+    var count = 0
+    var inWord = false
+    for (char in text) {
+        val separator = char.isHighlightWordSeparator()
+        if (!separator && !inWord) count++
+        inWord = !separator
+    }
+    return count
+}
+
+/** Estimated real-time duration of [text] when spoken normally. */
+internal fun estimateParagraphDurationMs(text: String): Long = (estimateWordCount(text) * ESTIMATED_MS_PER_WORD).coerceAtLeast(MIN_PARAGRAPH_ESTIMATE_MS)
+
+/**
+ * Snaps [charOffset] to the start of a word in [text].
+ *
+ * Seeking must never hand a half word to the engine: from the middle of "reading" the remainder
+ * "eading" is what gets synthesized (and the user hears a truncated word). Uses
+ * [isHighlightWordSeparator] so the boundary matches the highlighter's notion of a word. An offset
+ * that already sits on a separator moves forward to the next word; trailing separators fall back to
+ * the last word so the result always indexes a real character of a non-empty string.
+ */
+internal fun snapToWordStart(text: String, charOffset: Int): Int {
+    if (text.isEmpty()) return 0
+    var index = charOffset.coerceIn(0, text.length)
+    if (index == text.length) index = text.length - 1
+    if (text[index].isHighlightWordSeparator()) {
+        while (index < text.length && text[index].isHighlightWordSeparator()) index++
+        if (index == text.length) {
+            index = charOffset.coerceIn(0, text.length - 1)
+        }
+    }
+    while (index > 0 && !text[index - 1].isHighlightWordSeparator()) index--
+    return index
+}
+
+/** A paragraph index plus a word-aligned character offset within that paragraph. */
+internal data class TimelineLocation(
+    val paragraphIndex: Int,
+    val charOffset: Int,
+)
+
+/**
+ * Maps between paragraph/character progress and an estimated real-time position.
+ *
+ * Media3 resolves relative seeks (fast forward / rewind) by adding real milliseconds to the position
+ * the player reports, and the MediaSession extrapolates that position at the playback speed. Reporting
+ * one second per paragraph therefore made "forward 30 s" advance 30 paragraphs and let the reported
+ * position run several times faster than the audio. Both duration and position are estimated here in
+ * the same unit, so the progress bar, `PlaybackManager` polling and the system session stay
+ * consistent with each other.
+ */
+internal class PlaybackTimeline(private val paragraphTexts: List<String>) {
+
+    private val paragraphDurationsMs = LongArray(paragraphTexts.size) {
+        estimateParagraphDurationMs(paragraphTexts[it])
+    }
+
+    private val paragraphStartMs = LongArray(paragraphTexts.size)
+
+    init {
+        var elapsed = 0L
+        for (index in paragraphTexts.indices) {
+            paragraphStartMs[index] = elapsed
+            elapsed += paragraphDurationsMs[index]
+        }
+    }
+
+    /** Sum of every paragraph's estimate; 0 when nothing is loaded. */
+    val totalDurationMs: Long = if (paragraphDurationsMs.isEmpty()) {
+        0L
+    } else {
+        paragraphStartMs.last() + paragraphDurationsMs.last()
+    }
+
+    /** Estimated real-time position of [charOffset] inside paragraph [paragraphIndex]. */
+    fun positionMs(paragraphIndex: Int, charOffset: Int): Long {
+        if (paragraphIndex !in paragraphTexts.indices) return 0L
+        val length = paragraphTexts[paragraphIndex].length
+        if (length <= 0) return paragraphStartMs[paragraphIndex]
+        val fraction = charOffset.coerceIn(0, length).toDouble() / length
+        val within = (paragraphDurationsMs[paragraphIndex] * fraction).toLong()
+            .coerceIn(0L, paragraphDurationsMs[paragraphIndex])
+        return paragraphStartMs[paragraphIndex] + within
+    }
+
+    /** Paragraph and word-aligned character offset at [positionMs], clamped to the article. */
+    fun locate(positionMs: Long): TimelineLocation {
+        if (paragraphTexts.isEmpty()) return TimelineLocation(paragraphIndex = 0, charOffset = 0)
+        val clamped = positionMs.coerceIn(0L, (totalDurationMs - 1).coerceAtLeast(0L))
+        var index = 0
+        for (candidate in paragraphTexts.indices) {
+            if (paragraphStartMs[candidate] <= clamped) index = candidate else break
+        }
+        val duration = paragraphDurationsMs[index]
+        val within = clamped - paragraphStartMs[index]
+        val length = paragraphTexts[index].length
+        val charOffset = if (length == 0 || duration <= 0) {
+            0
+        } else {
+            ((within.toDouble() / duration) * length).toInt()
+        }
+        return TimelineLocation(index, snapToWordStart(paragraphTexts[index], charOffset))
+    }
+}
+
+/**
+ * Tracks how far the paragraph queue is primed ahead of the paragraph being played.
+ *
+ * [TtsPlayer] enqueues only [lookAhead] paragraphs beyond the one currently playing instead of the
+ * whole article. The bookkeeping is kept here, free of Android types, so the window can be tested:
+ * nothing may be skipped, nothing may be enqueued past the end, and advancing playback must keep
+ * exactly the window full.
+ */
+internal class ParagraphLookAhead(
+    private val paragraphCount: Int,
+    private val lookAhead: Int,
+) {
+    /** Highest paragraph index handed to the engine, or -1 when nothing is queued. */
+    var lastEnqueuedIndex: Int = -1
+        private set
+
+    /** Records that [index] was just passed to `speak`; the window restarts from there. */
+    fun onSpeak(index: Int) {
+        lastEnqueuedIndex = index
+    }
+
+    /**
+     * Returns the contiguous indices that still have to be enqueued so that [anchor] plus
+     * [lookAhead] more paragraphs are ready, and marks them as enqueued. Empty when the window is
+     * already full, when the article is exhausted, or when nothing is loaded.
+     */
+    fun pendingFrom(anchor: Int): IntRange {
+        if (paragraphCount <= 0) return IntRange.EMPTY
+        val safeAnchor = anchor.coerceIn(0, paragraphCount - 1)
+        // A jump forward (seek forward, engine error recovery) can leave the window behind the
+        // anchor; resynchronize instead of replaying paragraphs that already finished.
+        if (lastEnqueuedIndex < safeAnchor) lastEnqueuedIndex = safeAnchor
+        val limit = minOf(paragraphCount - 1, safeAnchor + lookAhead)
+        val next = lastEnqueuedIndex + 1
+        if (next > limit) return IntRange.EMPTY
+        lastEnqueuedIndex = limit
+        return next..limit
     }
 }

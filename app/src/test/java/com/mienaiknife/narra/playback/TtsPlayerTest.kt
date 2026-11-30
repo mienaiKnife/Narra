@@ -22,6 +22,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.mienaiknife.narra.domain.TtsEngine
 import com.mienaiknife.narra.domain.TtsState
 import com.mienaiknife.narra.domain.models.Article
+import com.mienaiknife.narra.domain.models.SpeakableText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,6 +32,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -39,13 +41,15 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class TtsPlayerTest {
     private val dispatcher = StandardTestDispatcher()
+    private lateinit var engine: FakeTtsEngine
     private lateinit var player: TtsPlayer
 
     @Before
     fun setUp() {
         Dispatchers.setMain(dispatcher)
         val context = ApplicationProvider.getApplicationContext<Context>()
-        player = TtsPlayer(context, FakeTtsEngine(), PlaybackSettingsManager(context))
+        engine = FakeTtsEngine()
+        player = TtsPlayer(context, engine, PlaybackSettingsManager(context))
     }
 
     @After
@@ -65,19 +69,101 @@ class TtsPlayerTest {
         assertEquals(Player.STATE_IDLE, player.playbackState)
     }
 
+    @Test
+    fun `speak enqueues only the look-ahead window instead of the whole article`() {
+        player.speak(article(), paragraphs(5), playWhenReady = true)
+
+        assertEquals(listOf("0"), engine.spokenIds)
+        // Current paragraph plus PARAGRAPH_LOOK_AHEAD; paragraphs 3 and 4 must stay untouched.
+        assertEquals(listOf("1", "2"), engine.enqueuedIds)
+    }
+
+    @Test
+    fun `advancing playback slides the window one paragraph at a time`() {
+        player.speak(article(), paragraphs(5), playWhenReady = true)
+
+        emitAndSettle(TtsState.Speaking("1"))
+        assertEquals(listOf("1", "2", "3"), engine.enqueuedIds)
+
+        emitAndSettle(TtsState.Speaking("2"))
+        assertEquals(listOf("1", "2", "3", "4"), engine.enqueuedIds)
+
+        // The last paragraph is already queued; nothing may be enqueued past the end.
+        emitAndSettle(TtsState.Speaking("4"))
+        assertEquals(listOf("1", "2", "3", "4"), engine.enqueuedIds)
+    }
+
+    @Test
+    fun `a non-final paragraph finishing keeps playing`() {
+        player.speak(article(), paragraphs(5), playWhenReady = true)
+
+        emitAndSettle(TtsState.Finished("3"))
+
+        assertEquals(Player.STATE_READY, player.playbackState)
+    }
+
+    @Test
+    fun `the final paragraph finishing ends the article`() {
+        player.speak(article(), paragraphs(5), playWhenReady = true)
+
+        emitAndSettle(TtsState.Finished("4"))
+
+        assertEquals(Player.STATE_ENDED, player.playbackState)
+    }
+
+    @Test
+    fun `reported duration and position use estimated real time`() {
+        player.speak(article(), paragraphs(3))
+
+        // Ten words per paragraph at ESTIMATED_MS_PER_WORD each.
+        assertEquals(3 * 10 * ESTIMATED_MS_PER_WORD, player.duration)
+        assertEquals(0L, player.currentPosition)
+
+        // A seek to 5 s must report ~5 s again: with the old "one second per paragraph" unit it
+        // landed five paragraphs away, which is what threw relative seeks off by 6x.
+        player.seekTo(5_000L)
+        player.triggerStateInvalidation()
+        assertEquals(1, player.getParagraphIndex())
+        val position = player.currentPosition
+        assertTrue("expected a real-time position near 5 s but was $position", position in 4_000L..6_000L)
+    }
+
+    private fun emitAndSettle(state: TtsState) {
+        engine.emit(state)
+        dispatcher.scheduler.advanceUntilIdle()
+        // The player throttles state invalidation through a Handler; refresh the cached state
+        // directly so assertions do not depend on the Robolectric looper having idled.
+        player.triggerStateInvalidation()
+    }
+
+    private fun article() = Article(id = "article-1", title = "Testing", source = "Test")
+
+    private fun paragraphs(count: Int): List<SpeakableText> = List(count) { SpeakableText("one two three four five six seven eight nine ten") }
+
     private class FakeTtsEngine : TtsEngine {
         private val _state = MutableStateFlow<TtsState>(TtsState.Idle)
         override val state: StateFlow<TtsState> = _state
 
+        val spokenIds = mutableListOf<String>()
+        val enqueuedIds = mutableListOf<String>()
+
+        fun emit(state: TtsState) {
+            _state.value = state
+        }
+
         override fun speak(
             text: String,
             utteranceId: String,
-        ) = Unit
+        ) {
+            spokenIds += utteranceId
+        }
 
         override fun enqueue(
             text: String,
             utteranceId: String,
-        ) = Unit
+        ) {
+            enqueuedIds += utteranceId
+        }
 
         override fun stop() = Unit
 

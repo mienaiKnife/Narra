@@ -39,7 +39,8 @@ details.
 2. **Loading Content**: When an article is selected, `PlaybackManager` parses the HTML content into `ContentBlock`s and hands the speakable text to `TtsPlayer`.
 3. **Synthesis & Playback**:
     - `TtsPlayer` requests audio focus.
-    - It instructs the `TtsEngine` to synthesize text paragraph by paragraph.
+    - It instructs the `TtsEngine` to synthesize paragraph by paragraph, keeping a bounded
+      look-ahead window of paragraphs queued (see [Bounded Synthesis Look-Ahead](#bounded-synthesis-look-ahead)).
     - `TtsPlayer` updates its playback state to `STATE_READY`, allowing `PlaybackService` to enter the foreground.
 4. **Synchronization**: As the `TtsEngine` speaks, it reports word-level progress. `TtsPlayer` translates these into `PositionInfo` updates, which the UI uses to highlight the current word/paragraph.
 5. **Article Transition**: When an article ends, `PlaybackManager` automatically fetches the next item from the `ContentRepository` queue, potentially playing a chime and announcing the new title. `ChimePlayer` plays the user's custom chime when one is stored and falls back to the bundled `chime_default` resource otherwise, so a missing or broken custom file never silences the transition.
@@ -53,8 +54,54 @@ details.
 
 ## Position Mapping
 
-Because TTS doesn't have a fixed "duration" in the traditional sense, Narra maps playback position as follows:
-- **Duration**: Total number of paragraphs * 1000ms.
-- **Position**: (Current Paragraph Index * 1000ms) + (Percentage of current paragraph spoken * 1000ms).
+Because TTS doesn't have a fixed "duration" in the traditional sense, Narra estimates one from the
+text and reports it in **real milliseconds**, the same unit Media3 uses:
 
-This allows standard Media3 controllers and progress bars to function correctly while providing granular seeking capabilities.
+- **Pace**: ~150 words per minute (400 ms per word, `ESTIMATED_MS_PER_WORD` in `TtsPlayer.kt`). Every
+  paragraph is worth at least one word, so an empty paragraph still owns a seekable slice.
+- **Duration**: the sum of the per-paragraph estimates.
+- **Position**: the start of the current paragraph plus the estimate for the current word offset.
+
+The unit matters beyond the progress bar. Media3 resolves `seekForward()`/`seekBack()` by adding the
+configured increment to the position the player reports, and the `MediaSession` extrapolates that
+position at the playback speed. A unit that runs faster than the audio makes "forward 30 s" jump
+dozens of paragraphs, and the reported position then snaps backwards when the next paragraph starts.
+
+### Seek semantics
+
+- Relative seeks (`COMMAND_SEEK_FORWARD` / `COMMAND_SEEK_BACK`) are recomputed from the paragraph
+  and word that are actually playing instead of trusting the absolute target Media3 derived.
+- The target is converted to a paragraph plus a character offset, and that offset is snapped back to
+  the start of a word (`snapToWordStart`, using the same `isHighlightWordSeparator` notion as the
+  highlighter), so the engine is never handed the tail of a word ("eading" for "reading").
+- `COMMAND_SEEK_TO_NEXT` / `COMMAND_SEEK_TO_PREVIOUS` for a different media item still route to
+  `onSkipNext` / `onSkipPrevious`; an ignored seek (`INDEX_UNSET` + `TIME_UNSET`) is a no-op instead
+  of a skip.
+- Positions before the first paragraph and past the last one clamp into the first/last paragraph.
+
+## Bounded Synthesis Look-Ahead
+
+`TtsPlayer` does **not** enqueue the whole article. It keeps the paragraph being played plus
+`PARAGRAPH_LOOK_AHEAD` (currently 2) more paragraphs queued, and extends the window by one every
+time playback advances. Each queued paragraph becomes seconds of buffered PCM inside the engine, so
+enqueueing a 263-paragraph EPUB book used to synthesize minutes ahead of the speaker: CPU held at
+250–390 %, `dumpsys meminfo` above 1 GB TOTAL PSS (≈750 MB native heap), and the memory did not come
+back after pausing.
+
+Consequences to keep in mind:
+
+- End of article is "the last paragraph finished", not "the last enqueued request finished".
+- Pause, resume, seek and article changes restart the window at the paragraph being played.
+- The engine bounds its own queues as well: `utteranceQueue`, `synthesizedQueue` and each
+  per-stream event channel have small capacities, every producer uses a suspending `send`, and one
+  serialized forwarder coroutine preserves `enqueue()` order for the non-suspending caller. A single
+  very long paragraph therefore cannot balloon memory either.
+
+## Audio Prebuffering
+
+`SherpaTtsEngine` creates its `AudioTrack` lazily on the first synthesized chunk (AudioFlinger
+reclaims a silent track after ~0.5 s) and starts playback only once `PREBUFFER_SECONDS` (1 s) of the
+stream is queued, or when the stream's `Finished` event arrives for an utterance shorter than that.
+The start threshold stays at ~50 ms so a short clip is heard as soon as it is buffered instead of
+draining into an underrun while the next sentence is still being synthesized.
+
