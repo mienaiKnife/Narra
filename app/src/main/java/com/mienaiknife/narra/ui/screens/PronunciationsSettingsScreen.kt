@@ -124,6 +124,7 @@ fun PronunciationsSettingsContent(
     var editorEntry by remember { mutableStateOf<CustomPronunciation?>(null) }
     var showEditor by remember { mutableStateOf(false) }
     var entryToDelete by remember { mutableStateOf<CustomPronunciation?>(null) }
+    val spacing = LocalNarraSpacing.current
 
     if (showEditor) {
         PronunciationEditorDialog(
@@ -179,7 +180,7 @@ fun PronunciationsSettingsContent(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(spacing.layoutGap))
 
         Button(
             onClick = {
@@ -193,7 +194,7 @@ fun PronunciationsSettingsContent(
                 imageVector = Icons.Default.Add,
                 contentDescription = null,
             )
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(spacing.inlineGap))
             Text(stringResource(R.string.settings_pronunciations_add))
         }
 
@@ -206,7 +207,7 @@ fun PronunciationsSettingsContent(
                 text = stringResource(R.string.settings_pronunciations_empty),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 16.dp),
+                modifier = Modifier.padding(bottom = spacing.layoutGap),
             )
         } else {
             Surface(
@@ -228,7 +229,7 @@ fun PronunciationsSettingsContent(
                         )
                         if (index < uiState.entries.lastIndex) {
                             HorizontalDivider(
-                                modifier = Modifier.padding(horizontal = 16.dp),
+                                modifier = Modifier.padding(horizontal = spacing.screenHorizontal),
                                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
                             )
                         }
@@ -260,7 +261,6 @@ private fun PronunciationListItem(
         onClick = onEdit,
         supportingContent = {
             Column(
-                modifier = Modifier.padding(top = 2.dp),
                 verticalArrangement = Arrangement.spacedBy(LocalNarraSpacing.current.itemVertical),
             ) {
                 Text(
@@ -354,6 +354,7 @@ fun PronunciationEditorDialog(
     var word by remember(initialEntry) { mutableStateOf(initialEntry?.word.orEmpty()) }
     var arpabet by remember(initialEntry) { mutableStateOf(initialEntry?.arpabet.orEmpty()) }
     var showHelp by remember { mutableStateOf(false) }
+    val spacing = LocalNarraSpacing.current
 
     val validation = remember(word, arpabet) { PronunciationValidator.validate(word, arpabet) }
     val ipa = (validation as? PronunciationValidator.Result.Valid)?.ipa
@@ -384,7 +385,7 @@ fun PronunciationEditorDialog(
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(spacing.fieldGap),
             ) {
                 OutlinedTextField(
                     value = word,

@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import com.mienaiknife.narra.R
 import com.mienaiknife.narra.domain.models.Article
 import com.mienaiknife.narra.ui.components.OverflowMenu
+import com.mienaiknife.narra.ui.theme.LocalNarraSpacing
 import com.mienaiknife.narra.utils.DateUtils
 
 @Composable
@@ -65,6 +66,7 @@ fun ReaderTopBar(
     sleepTimerMillis: Long?,
 ) {
     val uriHandler = LocalUriHandler.current
+    val spacing = LocalNarraSpacing.current
 
     AnimatedVisibility(
         visible = isControlsVisible,
@@ -80,7 +82,7 @@ fun ReaderTopBar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(top = 6.dp, bottom = 6.dp, start = 8.dp, end = 8.dp),
+                    .padding(vertical = spacing.inlineGap, horizontal = spacing.inlineGap),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = onBack) {

@@ -31,16 +31,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
+import com.mienaiknife.narra.ui.theme.LocalNarraSpacing
 
 /**
  * The shared skeleton for settings sub-screens: the page background behind the status bar inset, an
  * optional engine progress bar, the [ScreenHeader], an optional horizontal gutter, and the standard
- * 32 dp final scroll spacer.
+ * scroll-end clearance.
  *
- * Most sub-screens keep the default 16 dp gutter because their content is cards or rows with their
- * own internal padding. Screens made only of full-width [NarraListItem] rows pass
- * [horizontalPadding] = 0.dp so their icons and ripples line up with the top-level list screens.
+ * [horizontalPadding] defaults to the theme's 16 dp screen gutter, which suits sub-screens whose
+ * content is cards or rows with their own internal padding. Screens made only of full-width
+ * [NarraListItem] rows pass [horizontalPadding] = 0.dp so their icons and ripples line up with the
+ * top-level list screens.
  */
 @Composable
 fun SettingsScaffold(
@@ -48,9 +49,10 @@ fun SettingsScaffold(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     showInitProgress: Boolean = false,
-    horizontalPadding: Dp = 16.dp,
+    horizontalPadding: Dp? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val spacing = LocalNarraSpacing.current
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -65,25 +67,25 @@ fun SettingsScaffold(
             )
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(spacing.layoutGap))
 
         ScreenHeader(
             title = title,
             onBack = onBack,
         )
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(spacing.layoutGap))
 
         Column(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = horizontalPadding),
+                .padding(horizontal = horizontalPadding ?: spacing.screenHorizontal),
         ) {
             content()
 
-            Spacer(modifier = Modifier.height(32.dp))
+            Spacer(modifier = Modifier.height(spacing.listBottom))
         }
     }
 }

@@ -30,7 +30,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Description
@@ -68,6 +70,7 @@ import com.mienaiknife.narra.ui.components.BottomNavBar
 import com.mienaiknife.narra.ui.components.NarraTextFieldShape
 import com.mienaiknife.narra.ui.components.TopLevelScreen
 import com.mienaiknife.narra.ui.components.narraTextFieldColors
+import com.mienaiknife.narra.ui.theme.LocalNarraSpacing
 import com.mienaiknife.narra.ui.theme.NarraTheme
 import com.mienaiknife.narra.ui.utils.UrlUtils
 import com.mienaiknife.narra.ui.viewmodels.HomeViewModel
@@ -143,6 +146,7 @@ fun AddScreenContent(
     modifier: Modifier = Modifier,
 ) {
     val focusManager = LocalFocusManager.current
+    val spacing = LocalNarraSpacing.current
 
     TopLevelScreen(
         title = stringResource(R.string.nav_add),
@@ -151,7 +155,8 @@ fun AddScreenContent(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp),
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = spacing.screenHorizontal),
         ) {
             OutlinedTextField(
                 value = url,
@@ -173,7 +178,7 @@ fun AddScreenContent(
                 colors = narraTextFieldColors(),
             )
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(spacing.sectionGap))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -188,7 +193,7 @@ fun AddScreenContent(
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 86.dp),
-                    contentPadding = PaddingValues(8.dp),
+                    contentPadding = PaddingValues(spacing.cardPadding),
                     shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -197,13 +202,12 @@ fun AddScreenContent(
                 ) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.padding(vertical = 8.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Default.Language,
                             contentDescription = null,
                         )
-                        Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(spacing.inlineGap))
                         AdaptiveText(
                             text = stringResource(R.string.add_import_webpage),
                             style = MaterialTheme.typography.bodyMedium,
@@ -212,7 +216,7 @@ fun AddScreenContent(
                     }
                 }
 
-                Spacer(modifier = Modifier.width(12.dp))
+                Spacer(modifier = Modifier.width(spacing.cardGap))
 
                 Button(
                     onClick = {
@@ -224,7 +228,7 @@ fun AddScreenContent(
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 86.dp),
-                    contentPadding = PaddingValues(8.dp),
+                    contentPadding = PaddingValues(spacing.cardPadding),
                     shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -233,13 +237,12 @@ fun AddScreenContent(
                 ) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.padding(vertical = 8.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Default.RssFeed,
                             contentDescription = null,
                         )
-                        Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(spacing.inlineGap))
                         AdaptiveText(
                             text = stringResource(R.string.add_add_feed),
                             style = MaterialTheme.typography.bodyMedium,
@@ -249,7 +252,7 @@ fun AddScreenContent(
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(spacing.cardGap))
 
             Button(
                 onClick = {
@@ -258,6 +261,7 @@ fun AddScreenContent(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 86.dp),
+                contentPadding = PaddingValues(spacing.cardPadding),
                 shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -266,13 +270,12 @@ fun AddScreenContent(
             ) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.padding(vertical = 8.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Default.Description,
                         contentDescription = null,
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(spacing.inlineGap))
                     AdaptiveText(
                         text = stringResource(R.string.add_upload_file),
                         style = MaterialTheme.typography.bodyMedium,
@@ -281,6 +284,8 @@ fun AddScreenContent(
                 }
             }
             // TODO: Add buttons for scanning and writing articles
+
+            Spacer(modifier = Modifier.height(spacing.listBottom))
         }
     }
 }

@@ -60,7 +60,6 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.PreviewLightDark
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -77,6 +76,7 @@ import com.mienaiknife.narra.ui.components.OverflowMenu
 import com.mienaiknife.narra.ui.components.QueueItem
 import com.mienaiknife.narra.ui.components.SortBottomSheet
 import com.mienaiknife.narra.ui.components.TopLevelScreen
+import com.mienaiknife.narra.ui.theme.LocalNarraSpacing
 import com.mienaiknife.narra.ui.theme.NarraTheme
 import com.mienaiknife.narra.ui.viewmodels.QueueViewModel
 import kotlinx.coroutines.launch
@@ -172,6 +172,7 @@ fun QueueScreenContent(
     var showMenu by remember { mutableStateOf(false) }
     val showSortSheet = remember { mutableStateOf(false) }
     val lazyListState = rememberLazyListState()
+    val spacing = LocalNarraSpacing.current
 
     var draggedItemIndex by remember { mutableIntStateOf(-1) }
     var draggingOffset by remember { mutableFloatStateOf(0f) }
@@ -219,7 +220,7 @@ fun QueueScreenContent(
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp),
+                modifier = Modifier.padding(horizontal = spacing.screenHorizontal),
             )
         }
     } else {
@@ -309,8 +310,8 @@ fun QueueScreenContent(
                         state = lazyListState,
                         modifier = Modifier
                             .fillMaxSize(),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
-                        contentPadding = PaddingValues(bottom = 32.dp),
+                        verticalArrangement = Arrangement.spacedBy(spacing.layoutGap),
+                        contentPadding = PaddingValues(bottom = spacing.listBottom),
                     ) {
                         itemsIndexed(
                             items = articles,

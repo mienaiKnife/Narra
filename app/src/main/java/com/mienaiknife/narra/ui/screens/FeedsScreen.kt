@@ -88,6 +88,7 @@ import com.mienaiknife.narra.ui.components.OverflowMenu
 import com.mienaiknife.narra.ui.components.ScreenHeader
 import com.mienaiknife.narra.ui.components.SortBottomSheet
 import com.mienaiknife.narra.ui.components.narraListItemColors
+import com.mienaiknife.narra.ui.theme.LocalNarraSpacing
 import com.mienaiknife.narra.ui.theme.NarraTheme
 import com.mienaiknife.narra.ui.utils.UrlUtils
 import com.mienaiknife.narra.ui.viewmodels.FeedsViewModel
@@ -158,6 +159,7 @@ fun FeedsScreenContent(
 ) {
     var showMenu by remember { mutableStateOf(false) }
     val showSortSheet = remember { mutableStateOf(false) }
+    val spacing = LocalNarraSpacing.current
 
     if (showSortSheet.value) {
         SortBottomSheet(
@@ -176,7 +178,7 @@ fun FeedsScreenContent(
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding(),
     ) {
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(spacing.layoutGap))
 
         ScreenHeader(
             title = stringResource(R.string.nav_feeds),
@@ -242,7 +244,7 @@ fun FeedsScreenContent(
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(spacing.layoutGap))
 
         NarraPullToRefreshBox(
             isRefreshing = isRefreshing,
@@ -263,8 +265,8 @@ fun FeedsScreenContent(
                     LazyColumn(
                         state = scrollState,
                         modifier = Modifier.fillMaxSize(),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
-                        contentPadding = PaddingValues(bottom = 32.dp),
+                        verticalArrangement = Arrangement.spacedBy(spacing.layoutGap),
+                        contentPadding = PaddingValues(bottom = spacing.listBottom),
                     ) {
                         items(feeds, key = { it.url }) { feed ->
                             FeedItem(
@@ -297,6 +299,7 @@ fun FeedItem(
     onToggleNotifications: () -> Unit,
 ) {
     var showMenu by remember { mutableStateOf(false) }
+    val spacing = LocalNarraSpacing.current
 
     Box {
         ListItem(
@@ -362,7 +365,7 @@ fun FeedItem(
                             imageVector = Icons.Default.Warning,
                             contentDescription = stringResource(R.string.feeds_refresh_error_desc),
                             modifier = Modifier
-                                .padding(end = 8.dp)
+                                .padding(end = spacing.inlineGap)
                                 .size(24.dp),
                             tint = MaterialTheme.colorScheme.error,
                         )

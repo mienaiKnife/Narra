@@ -51,7 +51,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.PreviewLightDark
-import androidx.compose.ui.unit.dp
 import androidx.navigation.compose.rememberNavController
 import com.mienaiknife.narra.R
 import com.mienaiknife.narra.ui.components.BottomNavBar
@@ -76,6 +75,7 @@ fun SettingsScreen(
     TopLevelScreen(title = stringResource(R.string.nav_settings)) {
         var expanded by remember { mutableStateOf(false) }
         val resources = LocalResources.current
+        val spacing = LocalNarraSpacing.current
 
         @OptIn(ExperimentalMaterial3Api::class)
         ExposedDropdownMenuBox(
@@ -83,7 +83,7 @@ fun SettingsScreen(
             onExpandedChange = { expanded = it },
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = spacing.screenHorizontal),
         ) {
             OutlinedTextField(
                 value = searchQuery,
@@ -196,7 +196,7 @@ fun SettingsScreen(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
-            contentPadding = PaddingValues(vertical = 8.dp),
+            contentPadding = PaddingValues(bottom = spacing.listBottom),
         ) {
             items(settingsItems, key = { it.title }) { item ->
                 NarraListItem(

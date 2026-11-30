@@ -89,6 +89,7 @@ import com.mienaiknife.narra.R
 import com.mienaiknife.narra.domain.models.Article
 import com.mienaiknife.narra.domain.models.ContentBlock
 import com.mienaiknife.narra.domain.models.highlightWordRanges
+import com.mienaiknife.narra.ui.theme.LocalNarraSpacing
 import com.mienaiknife.narra.ui.utils.toAnnotatedString
 import com.mienaiknife.narra.ui.viewmodels.ReaderUiState
 import kotlinx.coroutines.flow.collectLatest
@@ -124,6 +125,7 @@ fun ReaderContentList(
     var currentWordYIndex by remember(article.id) { mutableIntStateOf(-1) }
 
     val density = LocalDensity.current
+    val spacing = LocalNarraSpacing.current
     val verticalPaddingPx = with(density) { 4.dp.toPx() }
 
     val latestUiState by rememberUpdatedState(uiState)
@@ -216,8 +218,8 @@ fun ReaderContentList(
         contentPadding = PaddingValues(
             top = topPadding,
             bottom = bottomPadding,
-            start = 24.dp,
-            end = 24.dp,
+            start = spacing.readerHorizontal,
+            end = spacing.readerHorizontal,
         ),
     ) {
         itemsIndexed(blocks) { index, block ->

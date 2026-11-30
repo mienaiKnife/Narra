@@ -42,6 +42,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.mienaiknife.narra.R
 import com.mienaiknife.narra.ui.UiText
+import com.mienaiknife.narra.ui.theme.LocalNarraSpacing
 
 /**
  * The shared full-screen error state: an error-tinted icon, a headline, the message, and a
@@ -55,10 +56,11 @@ fun ErrorView(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val spacing = LocalNarraSpacing.current
     Box(
         modifier = modifier
             .fillMaxSize()
-            .padding(32.dp),
+            .padding(spacing.statePadding),
         contentAlignment = Alignment.Center,
     ) {
         Column(
@@ -71,21 +73,21 @@ fun ErrorView(
                 modifier = Modifier.size(64.dp),
                 tint = MaterialTheme.colorScheme.error,
             )
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(spacing.layoutGap))
             Text(
                 text = stringResource(R.string.reader_error_title),
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.onBackground,
                 textAlign = TextAlign.Center,
             )
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(spacing.inlineGap))
             Text(
                 text = error.asString(context),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
             )
-            Spacer(modifier = Modifier.height(32.dp))
+            Spacer(modifier = Modifier.height(spacing.sectionGap))
             Row {
                 OutlinedButton(
                     onClick = onBack,
@@ -94,7 +96,7 @@ fun ErrorView(
                 ) {
                     Text(stringResource(R.string.reader_go_back))
                 }
-                Spacer(modifier = Modifier.width(16.dp))
+                Spacer(modifier = Modifier.width(spacing.layoutGap))
                 Button(
                     onClick = onRetry,
                     modifier = Modifier.weight(1f),

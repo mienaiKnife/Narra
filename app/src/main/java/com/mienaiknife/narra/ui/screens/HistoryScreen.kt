@@ -44,7 +44,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.PreviewLightDark
-import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.rememberNavController
@@ -58,6 +57,7 @@ import com.mienaiknife.narra.ui.components.NarraScrollbar
 import com.mienaiknife.narra.ui.components.OverflowMenu
 import com.mienaiknife.narra.ui.components.QueueItem
 import com.mienaiknife.narra.ui.components.ScreenHeader
+import com.mienaiknife.narra.ui.theme.LocalNarraSpacing
 import com.mienaiknife.narra.ui.theme.NarraTheme
 import com.mienaiknife.narra.ui.viewmodels.HistoryViewModel
 
@@ -112,6 +112,7 @@ fun HistoryScreenContent(
     onRefresh: () -> Unit = {},
 ) {
     var showMenu by remember { mutableStateOf(false) }
+    val spacing = LocalNarraSpacing.current
 
     Column(
         modifier = Modifier
@@ -119,7 +120,7 @@ fun HistoryScreenContent(
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding(),
     ) {
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(spacing.layoutGap))
 
         ScreenHeader(
             title = stringResource(R.string.nav_history),
@@ -159,7 +160,7 @@ fun HistoryScreenContent(
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(spacing.layoutGap))
 
         NarraPullToRefreshBox(
             isRefreshing = isRefreshing,
@@ -180,8 +181,8 @@ fun HistoryScreenContent(
                     LazyColumn(
                         state = scrollState,
                         modifier = Modifier.fillMaxSize(),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
-                        contentPadding = PaddingValues(bottom = 32.dp),
+                        verticalArrangement = Arrangement.spacedBy(spacing.layoutGap),
+                        contentPadding = PaddingValues(bottom = spacing.listBottom),
                     ) {
                         items(articles, key = { it.id }) { article ->
                             QueueItem(

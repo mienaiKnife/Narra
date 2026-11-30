@@ -28,6 +28,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -95,6 +96,7 @@ import com.mienaiknife.narra.ui.screens.reader.ReaderContentList
 import com.mienaiknife.narra.ui.screens.reader.ReaderPlaybackControls
 import com.mienaiknife.narra.ui.screens.reader.ReaderTopBar
 import com.mienaiknife.narra.ui.theme.DEFAULT_LINE_SPACING
+import com.mienaiknife.narra.ui.theme.LocalNarraSpacing
 import com.mienaiknife.narra.ui.theme.NarraTheme
 import com.mienaiknife.narra.ui.theme.ThemeViewModel
 import com.mienaiknife.narra.ui.theme.getFontFamily
@@ -388,13 +390,15 @@ fun ReaderFab(
     onClick: () -> Unit,
     bottomPadding: androidx.compose.ui.unit.Dp,
 ) {
+    val spacing = LocalNarraSpacing.current
+
     AnimatedVisibility(
         visible = isVisible,
         enter = fadeIn(),
         exit = fadeOut(),
         modifier = modifier
             .navigationBarsPadding()
-            .padding(bottom = bottomPadding, end = 24.dp),
+            .padding(bottom = bottomPadding, end = spacing.readerHorizontal),
     ) {
         IconButton(
             onClick = onClick,
@@ -418,6 +422,8 @@ fun ReaderSleepTimerSheet(
     onDismiss: () -> Unit,
     onSetTimer: (Int?) -> Unit,
 ) {
+    val spacing = LocalNarraSpacing.current
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(),
@@ -426,12 +432,12 @@ fun ReaderSleepTimerSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(bottom = 32.dp),
+                .padding(bottom = spacing.sheetPadding),
         ) {
             Text(
                 text = stringResource(R.string.reader_sleep_timer),
                 style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.padding(16.dp),
+                modifier = Modifier.padding(spacing.sheetPadding),
             )
 
             val options = listOf(
@@ -469,6 +475,8 @@ fun ReaderSearchSheet(
         sheetState = rememberModalBottomSheetState(),
         modifier = Modifier.fillMaxHeight(0.8f),
     ) {
+        val spacing = LocalNarraSpacing.current
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -479,7 +487,7 @@ fun ReaderSearchSheet(
                 onValueChange = onSearchQueryChange,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(16.dp),
+                    .padding(spacing.sheetPadding),
                 placeholder = { Text(stringResource(R.string.reader_search_placeholder)) },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                 trailingIcon = {
@@ -502,6 +510,7 @@ fun ReaderSearchSheet(
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     state = resultsListState,
+                    contentPadding = PaddingValues(bottom = spacing.sheetPadding),
                 ) {
                     itemsIndexed(
                         items = uiState.searchResults,
@@ -531,7 +540,7 @@ fun ReaderSearchSheet(
                                 text = stringResource(R.string.reader_no_results),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(32.dp),
+                                    .padding(spacing.statePadding),
                                 textAlign = TextAlign.Center,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

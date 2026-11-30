@@ -34,10 +34,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mienaiknife.narra.ui.theme.LocalNarraSpacing
 
 /**
  * The shared skeleton for the five top-level tabs. It paints the page background behind the status
- * bar inset, applies the standard 16 dp gap above the header, the 48 dp header row, and the 16 dp
+ * bar inset, applies the standard layout gap above the header, the 48 dp header row, and the layout
  * gap below it.
  *
  * The background is painted by every route root so a transitioning screen never shows another
@@ -55,13 +56,14 @@ fun TopLevelScreen(
     meta: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val spacing = LocalNarraSpacing.current
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding(),
     ) {
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(spacing.layoutGap))
 
         TopLevelScreenHeader(
             title = title,
@@ -70,7 +72,7 @@ fun TopLevelScreen(
 
         meta?.invoke()
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(spacing.layoutGap))
 
         content()
     }
@@ -82,11 +84,12 @@ fun TopLevelScreenHeader(
     modifier: Modifier = Modifier,
     actions: (@Composable RowScope.() -> Unit)? = null,
 ) {
+    val spacing = LocalNarraSpacing.current
     Row(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = spacing.screenHorizontal),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(

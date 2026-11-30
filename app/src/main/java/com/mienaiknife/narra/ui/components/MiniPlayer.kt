@@ -101,6 +101,7 @@ fun MiniPlayerContent(
     } else {
         stringResource(R.string.reader_paused_prefix, article.title)
     }
+    val spacing = LocalNarraSpacing.current
 
     Surface(
         modifier = Modifier
@@ -113,9 +114,7 @@ fun MiniPlayerContent(
     ) {
         Column {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(end = 12.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 // Thumbnail
@@ -151,7 +150,7 @@ fun MiniPlayerContent(
                     )
                 }
 
-                Spacer(modifier = Modifier.width(12.dp))
+                Spacer(modifier = Modifier.width(spacing.mediaGap))
 
                 Column(
                     modifier = Modifier.weight(1f),
@@ -172,7 +171,13 @@ fun MiniPlayerContent(
                     )
                 }
 
-                IconButton(onClick = onTogglePlayPause) {
+                // Equal inset on all four sides: the row is as tall as the 64 dp thumbnail, so a
+                // 48 dp button with an 8 dp inline gap fills it exactly and lines up vertically with
+                // the thumbnail while matching the row's right gutter.
+                IconButton(
+                    onClick = onTogglePlayPause,
+                    modifier = Modifier.padding(spacing.inlineGap),
+                ) {
                     if (isBuffering) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(24.dp),

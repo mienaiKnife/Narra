@@ -142,40 +142,41 @@ fun HomeScreenContent(
                     }
                 }
                 is com.mienaiknife.narra.ui.viewmodels.HomeUiState.Success -> {
-                    if (uiState.continueListening.isNotEmpty() || uiState.newFromFeeds.isNotEmpty() || uiState.favoriteArticles.isNotEmpty()) {
+                    // The carousels are one ordered list of sections so the gap after each one can
+                    // depend on whether another section follows it.
+                    val sections: List<Pair<String, List<Article>>> = buildList {
+                        if (uiState.continueListening.isNotEmpty()) {
+                            add(stringResource(R.string.home_continue_listening) to uiState.continueListening)
+                        }
+                        if (uiState.newFromFeeds.isNotEmpty()) {
+                            add(stringResource(R.string.home_new_from_feeds) to uiState.newFromFeeds)
+                        }
+                        if (uiState.favoriteArticles.isNotEmpty()) {
+                            add(stringResource(R.string.home_favorites) to uiState.favoriteArticles)
+                        }
+                    }
+
+                    if (sections.isNotEmpty()) {
+                        val spacing = LocalNarraSpacing.current
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .verticalScroll(scrollState),
                         ) {
-                            if (uiState.continueListening.isNotEmpty()) {
+                            sections.forEachIndexed { index, (title, articles) ->
                                 ArticleCarousel(
-                                    title = stringResource(R.string.home_continue_listening),
-                                    articles = uiState.continueListening,
+                                    title = title,
+                                    articles = articles,
                                     onArticleClick = onArticleClick,
                                 )
-                                Spacer(modifier = Modifier.height(24.dp))
-                            }
-
-                            if (uiState.newFromFeeds.isNotEmpty()) {
-                                ArticleCarousel(
-                                    title = stringResource(R.string.home_new_from_feeds),
-                                    articles = uiState.newFromFeeds,
-                                    onArticleClick = onArticleClick,
+                                // Each carousel owns exactly one gap: section rhythm between
+                                // sections, scroll-end clearance after the last one.
+                                Spacer(
+                                    modifier = Modifier.height(
+                                        if (index == sections.lastIndex) spacing.listBottom else spacing.sectionGap,
+                                    ),
                                 )
-                                Spacer(modifier = Modifier.height(24.dp))
                             }
-
-                            if (uiState.favoriteArticles.isNotEmpty()) {
-                                ArticleCarousel(
-                                    title = stringResource(R.string.home_favorites),
-                                    articles = uiState.favoriteArticles,
-                                    onArticleClick = onArticleClick,
-                                )
-                                Spacer(modifier = Modifier.height(24.dp))
-                            }
-
-                            Spacer(modifier = Modifier.height(32.dp))
                         }
                     } else {
                         EmptyState(
@@ -203,16 +204,22 @@ fun ArticleCarousel(
     onArticleClick: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val spacing = LocalNarraSpacing.current
+
     Column(modifier = modifier) {
         Text(
             text = title,
             style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            modifier = Modifier.padding(
+                start = spacing.screenHorizontal,
+                end = spacing.screenHorizontal,
+                bottom = spacing.sectionLabelBottom,
+            ),
             color = MaterialTheme.colorScheme.onBackground,
         )
         LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(horizontal = spacing.screenHorizontal),
+            horizontalArrangement = Arrangement.spacedBy(spacing.cardGap),
         ) {
             items(articles, key = { it.id }) { article ->
                 ArticleCard(
@@ -232,6 +239,7 @@ fun ArticleCard(
 ) {
     val progressPercent = ((article.progress ?: 0f) * 100).toInt()
     val contentDescriptionText = pluralStringResource(R.plurals.home_article_semantics_desc, progressPercent, article.title, article.source, progressPercent)
+    val spacing = LocalNarraSpacing.current
 
     Card(
         modifier = modifier
@@ -293,9 +301,9 @@ fun ArticleCard(
 
             Column(
                 modifier = Modifier
-                    .padding(12.dp)
+                    .padding(spacing.cardPadding)
                     .fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(LocalNarraSpacing.current.itemVertical),
+                verticalArrangement = Arrangement.spacedBy(spacing.itemVertical),
             ) {
                 val baseColor = if (article.progress == 1f) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f) else MaterialTheme.colorScheme.onSurface
                 val variantColor = if (article.progress == 1f) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f) else MaterialTheme.colorScheme.onSurfaceVariant

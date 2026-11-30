@@ -32,6 +32,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mienaiknife.narra.R
+import com.mienaiknife.narra.ui.theme.LocalNarraSpacing
 
 @Composable
 fun ScreenHeader(
@@ -41,10 +42,11 @@ fun ScreenHeader(
     maxLines: Int = 1,
     actions: (@Composable () -> Unit)? = null,
 ) {
+    val spacing = LocalNarraSpacing.current
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = spacing.screenHorizontal),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(

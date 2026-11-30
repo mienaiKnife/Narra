@@ -187,6 +187,7 @@ private fun QueueItemRow(
         isPlaying -> stringResource(R.string.action_pause_desc, article.title)
         else -> stringResource(R.string.action_play_desc, article.title)
     }
+    val spacing = LocalNarraSpacing.current
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -206,7 +207,7 @@ private fun QueueItemRow(
                 )
             }
         } else {
-            Spacer(modifier = Modifier.width(16.dp))
+            Spacer(modifier = Modifier.width(spacing.screenHorizontal))
         }
 
         val progressPercent = ((article.progress ?: 0f) * 100).toInt()
@@ -264,7 +265,7 @@ private fun QueueItemRow(
                 )
             }
 
-            Spacer(modifier = Modifier.width(12.dp))
+            Spacer(modifier = Modifier.width(spacing.mediaGap))
 
             Column(
                 modifier = Modifier
@@ -321,14 +322,14 @@ private fun QueueItemRow(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
 
-                            Spacer(modifier = Modifier.width(8.dp))
+                            Spacer(modifier = Modifier.width(spacing.inlineGap))
 
                             NarraProgressBar(
                                 progress = progress,
                                 modifier = Modifier.weight(1f),
                             )
 
-                            Spacer(modifier = Modifier.width(8.dp))
+                            Spacer(modifier = Modifier.width(spacing.inlineGap))
 
                             Text(
                                 text = if (showRemainingTime) {
@@ -351,12 +352,12 @@ private fun QueueItemRow(
             }
         }
 
-        Spacer(modifier = Modifier.width(8.dp))
+        Spacer(modifier = Modifier.width(spacing.inlineGap))
 
         IconButton(
             onClick = onPlayPauseClick,
             modifier = Modifier
-                .padding(end = 16.dp)
+                .padding(end = spacing.screenHorizontal)
                 .semantics {
                     contentDescription = playPauseDescription
                 },

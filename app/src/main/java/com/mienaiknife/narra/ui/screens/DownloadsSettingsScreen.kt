@@ -40,7 +40,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.PreviewLightDark
-import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.rememberNavController
@@ -52,6 +51,7 @@ import com.mienaiknife.narra.ui.components.SettingsScaffold
 import com.mienaiknife.narra.ui.components.SettingsSectionLabel
 import com.mienaiknife.narra.ui.components.SettingsSwitchRow
 import com.mienaiknife.narra.ui.components.flashHighlight
+import com.mienaiknife.narra.ui.theme.LocalNarraSpacing
 import com.mienaiknife.narra.ui.theme.NarraTheme
 import com.mienaiknife.narra.ui.viewmodels.DownloadsSettingsUiState
 import com.mienaiknife.narra.ui.viewmodels.DownloadsSettingsViewModel
@@ -245,6 +245,7 @@ fun DownloadsSettingsContent(
     val deleteDatabaseRequester = remember { BringIntoViewRequester() }
     val importFeedsRequester = remember { BringIntoViewRequester() }
     val exportFeedsRequester = remember { BringIntoViewRequester() }
+    val spacing = LocalNarraSpacing.current
 
     LaunchedEffect(highlightSetting) {
         when (highlightSetting) {
@@ -345,7 +346,6 @@ fun DownloadsSettingsContent(
                     ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(top = 4.dp),
                 )
             }
         }
@@ -402,7 +402,7 @@ fun DownloadsSettingsContent(
                 ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(bottom = 8.dp),
+                modifier = Modifier.padding(bottom = spacing.rowVertical),
             )
         }
 
@@ -411,7 +411,7 @@ fun DownloadsSettingsContent(
                 text = stringResource(R.string.settings_downloads_staged_message),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(bottom = 8.dp),
+                modifier = Modifier.padding(bottom = spacing.rowVertical),
             )
         }
 

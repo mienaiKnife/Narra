@@ -43,7 +43,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.mienaiknife.narra.ui.theme.LocalNarraSpacing
 
@@ -79,9 +78,9 @@ fun SettingsSwitchRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
-    verticalPadding: Dp = 8.dp,
     enabled: Boolean = true,
 ) {
+    val spacing = LocalNarraSpacing.current
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -91,13 +90,13 @@ fun SettingsSwitchRow(
                 role = Role.Switch,
                 onValueChange = onCheckedChange,
             )
-            .padding(vertical = verticalPadding),
+            .padding(vertical = spacing.rowVertical),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(
             modifier = Modifier
                 .weight(1f)
-                .padding(end = 8.dp),
+                .padding(end = spacing.inlineGap),
             verticalArrangement = Arrangement.spacedBy(LocalNarraSpacing.current.itemVertical),
         ) {
             Text(
@@ -126,16 +125,16 @@ fun SettingsActionRow(
     subtitle: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    verticalPadding: Dp = 8.dp,
     titleColor: Color? = null,
     enabled: Boolean = true,
     content: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
+    val spacing = LocalNarraSpacing.current
     Column(
         modifier = modifier
             .fillMaxWidth()
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(vertical = verticalPadding),
+            .padding(vertical = spacing.rowVertical),
         verticalArrangement = Arrangement.spacedBy(LocalNarraSpacing.current.itemVertical),
     ) {
         Text(
@@ -154,7 +153,7 @@ fun SettingsActionRow(
 
 /**
  * The heading that starts a settings group. The first group on a screen passes [first] so it does
- * not add the 24 dp gap that separates it from the content above.
+ * not add the section gap that separates it from the content above.
  */
 @Composable
 fun SettingsSectionLabel(
@@ -162,11 +161,15 @@ fun SettingsSectionLabel(
     modifier: Modifier = Modifier,
     first: Boolean = false,
 ) {
+    val spacing = LocalNarraSpacing.current
     Text(
         text = text,
         style = MaterialTheme.typography.titleMedium,
         color = MaterialTheme.colorScheme.primary,
-        modifier = modifier.padding(top = if (first) 0.dp else 24.dp, bottom = 8.dp),
+        modifier = modifier.padding(
+            top = if (first) 0.dp else spacing.sectionGap,
+            bottom = spacing.sectionLabelBottom,
+        ),
     )
 }
 
@@ -188,23 +191,25 @@ fun SettingsSliderRow(
         activeTickColor = MaterialTheme.colorScheme.onPrimary,
         inactiveTickColor = MaterialTheme.colorScheme.primary,
     )
+    val spacing = LocalNarraSpacing.current
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(LocalNarraSpacing.current.itemVertical),
+            .padding(vertical = spacing.rowVertical),
     ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.bodyLarge,
-        )
-        if (subtitle != null) {
+        Column(verticalArrangement = Arrangement.spacedBy(spacing.itemVertical)) {
             Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
             )
+            if (subtitle != null) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
         // Material3 1.5 removed the value+track overload; drive a state instead. Keep the
         // external value authoritative so a settings reload is reflected immediately.
@@ -218,7 +223,7 @@ fun SettingsSliderRow(
             enabled = enabled,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 4.dp),
+                .padding(top = spacing.inlineGap),
             colors = sliderColors,
             track = { state ->
                 SliderDefaults.Track(
@@ -246,12 +251,13 @@ fun <T> SettingDropDownItem(
     optionLabel: @Composable (T) -> String = { it.toString() },
 ) {
     var expanded by remember { mutableStateOf(false) }
+    val spacing = LocalNarraSpacing.current
 
     Column(
         modifier = modifier
             .fillMaxWidth()
             .clickable(enabled = enabled, role = Role.Button) { expanded = true }
-            .padding(vertical = 8.dp),
+            .padding(vertical = spacing.rowVertical),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -260,7 +266,7 @@ fun <T> SettingDropDownItem(
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .padding(end = 8.dp),
+                    .padding(end = spacing.inlineGap),
                 verticalArrangement = Arrangement.spacedBy(LocalNarraSpacing.current.itemVertical),
             ) {
                 Text(

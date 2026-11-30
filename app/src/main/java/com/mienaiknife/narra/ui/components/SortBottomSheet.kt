@@ -51,6 +51,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.mienaiknife.narra.R
 import com.mienaiknife.narra.data.models.SortOption
+import com.mienaiknife.narra.ui.theme.LocalNarraSpacing
 import com.mienaiknife.narra.ui.theme.NarraTheme
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -91,16 +92,17 @@ fun SortBottomSheetContent(
     showPlayed: Boolean = false,
     onShowPlayedChange: ((Boolean) -> Unit)? = null,
 ) {
+    val spacing = LocalNarraSpacing.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(bottom = 32.dp),
+            .padding(bottom = spacing.sheetPadding),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(horizontal = spacing.sheetPadding),
+            horizontalArrangement = Arrangement.spacedBy(spacing.inlineGap),
         ) {
             val dateActive = selectedOption == SortOption.DATE_DESC || selectedOption == SortOption.DATE_ASC
             val titleActive = selectedOption == SortOption.TITLE_ASC || selectedOption == SortOption.TITLE_DESC
@@ -166,20 +168,20 @@ fun SortBottomSheetContent(
         }
 
         if (isQueue) {
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(spacing.layoutGap))
 
             SettingsSwitchRow(
                 title = stringResource(R.string.sort_keep_sorted),
                 subtitle = null,
                 checked = keepSorted,
                 onCheckedChange = onKeepSortedChange,
-                modifier = Modifier.padding(horizontal = 16.dp),
+                modifier = Modifier.padding(horizontal = spacing.sheetPadding),
             )
         }
 
         if (onShowPlayedChange != null) {
             if (!isQueue) {
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(spacing.layoutGap))
             }
 
             SettingsSwitchRow(
@@ -187,7 +189,7 @@ fun SortBottomSheetContent(
                 subtitle = null,
                 checked = showPlayed,
                 onCheckedChange = onShowPlayedChange,
-                modifier = Modifier.padding(horizontal = 16.dp),
+                modifier = Modifier.padding(horizontal = spacing.sheetPadding),
             )
         }
     }
@@ -243,7 +245,7 @@ private fun SortButtonContent(
             modifier = if (icon != null) Modifier.weight(1f, fill = false) else Modifier,
         )
         if (icon != null) {
-            Spacer(Modifier.width(4.dp))
+            Spacer(Modifier.width(LocalNarraSpacing.current.inlineGap))
             Icon(
                 imageVector = icon,
                 contentDescription = null,
@@ -261,7 +263,8 @@ private fun SortButtonContent(
 @Composable
 private fun SortBottomSheetComparisonPreview() {
     NarraTheme(darkTheme = true, dynamicColor = false) {
-        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        val spacing = LocalNarraSpacing.current
+        Column(verticalArrangement = Arrangement.spacedBy(spacing.layoutGap)) {
             Surface {
                 SortBottomSheetContent(
                     selectedOption = SortOption.DATE_DESC,

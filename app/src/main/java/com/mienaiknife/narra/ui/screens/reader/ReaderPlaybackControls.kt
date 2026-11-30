@@ -59,6 +59,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mienaiknife.narra.R
 import com.mienaiknife.narra.ui.components.NarraProgressBar
+import com.mienaiknife.narra.ui.theme.LocalNarraSpacing
 import com.mienaiknife.narra.ui.viewmodels.ReaderUiState
 import com.mienaiknife.narra.utils.DateUtils
 import java.util.Locale
@@ -79,6 +80,7 @@ fun ReaderPlaybackControls(
 ) {
     val haptic = LocalHapticFeedback.current
     val isTablet = LocalConfiguration.current.smallestScreenWidthDp >= TABLET_MIN_SMALLEST_WIDTH_DP
+    val spacing = LocalNarraSpacing.current
 
     AnimatedVisibility(
         visible = isControlsVisible,
@@ -94,7 +96,7 @@ fun ReaderPlaybackControls(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .padding(top = 0.dp, bottom = 16.dp),
+                    .padding(bottom = spacing.layoutGap),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 // Progress Bar
@@ -118,7 +120,11 @@ fun ReaderPlaybackControls(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 16.dp, top = 8.dp, end = 16.dp),
+                        .padding(
+                            start = spacing.screenHorizontal,
+                            top = spacing.inlineGap,
+                            end = spacing.screenHorizontal,
+                        ),
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     val nominalDuration = uiState.article?.duration ?: remember(uiState.article?.content) { DateUtils.estimateReadingTimeMs(uiState.article?.content ?: "") }
@@ -160,7 +166,7 @@ fun ReaderPlaybackControls(
                                 Modifier.fillMaxWidth()
                             },
                         )
-                        .padding(horizontal = 8.dp),
+                        .padding(horizontal = spacing.inlineGap),
                     horizontalArrangement = Arrangement.SpaceAround,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {

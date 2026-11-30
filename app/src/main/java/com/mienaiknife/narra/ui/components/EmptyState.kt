@@ -41,6 +41,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.mienaiknife.narra.R
+import com.mienaiknife.narra.ui.theme.LocalNarraSpacing
 import com.mienaiknife.narra.ui.theme.NarraTheme
 
 /**
@@ -57,11 +58,12 @@ fun EmptyState(
     actionIcon: ImageVector? = null,
     onActionClick: (() -> Unit)? = null,
 ) {
+    val spacing = LocalNarraSpacing.current
     Box(
         modifier = Modifier
             .fillMaxSize()
             .then(modifier)
-            .padding(32.dp),
+            .padding(spacing.statePadding),
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -71,7 +73,7 @@ fun EmptyState(
                 modifier = Modifier.size(64.dp),
                 tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
             )
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(spacing.layoutGap))
             Text(
                 text = title,
                 style = MaterialTheme.typography.headlineSmall,
@@ -79,7 +81,7 @@ fun EmptyState(
                 textAlign = TextAlign.Center,
             )
             if (description != null) {
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(spacing.inlineGap))
                 Text(
                     text = description,
                     style = MaterialTheme.typography.bodyMedium,
@@ -88,14 +90,14 @@ fun EmptyState(
                 )
             }
             if (actionLabel != null && onActionClick != null) {
-                Spacer(modifier = Modifier.height(24.dp))
+                Spacer(modifier = Modifier.height(spacing.sectionGap))
                 Button(
                     onClick = onActionClick,
                     shape = RoundedCornerShape(8.dp),
                 ) {
                     if (actionIcon != null) {
                         Icon(actionIcon, contentDescription = null)
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Spacer(modifier = Modifier.width(spacing.inlineGap))
                     }
                     Text(actionLabel)
                 }
