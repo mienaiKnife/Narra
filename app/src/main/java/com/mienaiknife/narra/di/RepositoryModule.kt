@@ -32,9 +32,13 @@ import com.mienaiknife.narra.data.repositories.ContentRepositoryImpl
 import com.mienaiknife.narra.data.repositories.FeedRepositoryImpl
 import com.mienaiknife.narra.data.repositories.ImportExportRepositoryImpl
 import com.mienaiknife.narra.data.repositories.ModelRepositoryImpl
+import com.mienaiknife.narra.data.settings.AndroidChimeProbe
+import com.mienaiknife.narra.data.settings.ChimeProbe
+import com.mienaiknife.narra.data.settings.ChimeRepositoryImpl
 import com.mienaiknife.narra.data.settings.CustomPronunciationRepositoryImpl
 import com.mienaiknife.narra.data.settings.DownloadSettingsManager
 import com.mienaiknife.narra.domain.repository.ArticleRepository
+import com.mienaiknife.narra.domain.repository.ChimeRepository
 import com.mienaiknife.narra.domain.repository.ContentRepository
 import com.mienaiknife.narra.domain.repository.CustomPronunciationRepository
 import com.mienaiknife.narra.domain.repository.FeedRepository
@@ -137,6 +141,14 @@ object RepositoryModule {
     fun provideCustomPronunciationRepository(
         impl: CustomPronunciationRepositoryImpl,
     ): CustomPronunciationRepository = impl
+
+    @Provides
+    @Singleton
+    fun provideChimeRepository(impl: ChimeRepositoryImpl): ChimeRepository = impl
+
+    @Provides
+    @Singleton
+    fun provideChimeProbe(impl: AndroidChimeProbe): ChimeProbe = impl
 
     @Provides
     @Singleton

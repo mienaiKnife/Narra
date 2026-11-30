@@ -42,7 +42,7 @@ details.
     - It instructs the `TtsEngine` to synthesize text paragraph by paragraph.
     - `TtsPlayer` updates its playback state to `STATE_READY`, allowing `PlaybackService` to enter the foreground.
 4. **Synchronization**: As the `TtsEngine` speaks, it reports word-level progress. `TtsPlayer` translates these into `PositionInfo` updates, which the UI uses to highlight the current word/paragraph.
-5. **Article Transition**: When an article ends, `PlaybackManager` automatically fetches the next item from the `ContentRepository` queue, potentially playing a chime and announcing the new title.
+5. **Article Transition**: When an article ends, `PlaybackManager` automatically fetches the next item from the `ContentRepository` queue, potentially playing a chime and announcing the new title. `ChimePlayer` plays the user's custom chime when one is stored and falls back to the bundled `chime_default` resource otherwise, so a missing or broken custom file never silences the transition.
 
 ## Audio Focus & Interruptions
 

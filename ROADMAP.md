@@ -4,22 +4,7 @@ This is a living document, not a commitment. Priorities may change based on user
 contributor availability. It is authoritative for what is in and out of scope; see
 [AGENTS.md](AGENTS.md) for how AI agents and contributors should operate within that scope.
 
-## MVP (current target)
-
-- RSS feed subscription and article fetching
-- EPUB import and parsing
-- Web page import with reader-mode extraction
-- Podcast-style listening queue/playlist UI
-- Playback via Android's built-in TTS engine
-- On-device AI TTS using Sherpa-ONNX (models downloaded at runtime, not bundled)
-- OPML import/export
-- File-based backup and restore (no account required)
-- Foreground media service with system media controls
-- Glance-based home screen widget
-
-## Distribution
-
-### F-Droid (next)
+## F-Droid Distribution
 
 The goal is inclusion in the official F-Droid main repository. F-Droid builds every app from
 source on its own build server and only accepts FLOSS dependencies and assets, so the work below
@@ -39,8 +24,8 @@ Repository changes:
       read it from `app/build.gradle.kts`, so F-Droid can extract it from tags with
       `UpdateCheckData`. Validate the file against the tag in `.github/workflows/release.yml` and
       update `docs/RELEASING.md`.
-- [ ] Replace the Chequered Ink chime sounds in `res/raw` with CC0/public-domain audio, or confirm
-      their license permits redistribution inside the app.
+- [x] Replace the Chequered Ink chime sounds in `res/raw` with generated in-repo audio (CC0/
+      Apache 2.0, no third-party samples); provenance in [docs/ASSETS.md](docs/ASSETS.md).
 - [x] Ship the non-code asset licenses: SIL OFL 1.1 for OpenDyslexic 3 and LGPL for
       `epublib-core` (the jar contains no license file), surfaced from the in-app licenses screen.
 - [x] Add store metadata under `fastlane/metadata/android/en-US/`: title, short and full

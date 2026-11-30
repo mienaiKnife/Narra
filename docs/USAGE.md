@@ -44,7 +44,7 @@ When listening to a text, you can:
 The **Queue** is your playlist. 
 - **Add to Queue**: From the Inbox or History, tap the "+" or "Add to Queue" button on an article.
 - **Reorder**: Press and hold the handle on the right side of a queue item to drag it up or down.
-- **Autoplay**: Narra can automatically play the next item in your queue. You can even enable a chime and title announcement between articles in **Settings > Playback**.
+- **Autoplay**: Narra can automatically play the next item in your queue. You can even enable a chime and title announcement between articles in **Settings > Playback**. The chime is the built-in bell unless you tap **Chime sound** and pick your own audio clip (up to 10 seconds); **Preview** auditions it, and **Use default** switches back.
 
 ## TTS Engines and Voices
 

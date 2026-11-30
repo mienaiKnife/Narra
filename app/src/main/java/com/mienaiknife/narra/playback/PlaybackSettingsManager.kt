@@ -36,7 +36,7 @@ class PlaybackSettingsManager
 constructor(
     @param:ApplicationContext private val context: Context,
 ) {
-    private val chimeSoundKey = stringPreferencesKey("chime_sound")
+    private val customChimeNameKey = stringPreferencesKey("custom_chime_name")
     private val fastForwardSkipTimeKey = stringPreferencesKey("fast_forward_skip_time")
     private val rewindSkipTimeKey = stringPreferencesKey("rewind_skip_time")
     private val fastForwardHardwareButtonKey = stringPreferencesKey("fast_forward_hardware_button")
@@ -102,9 +102,13 @@ constructor(
         speakerKey(modelId),
     )
 
-    val chimeSound: Flow<String> =
+    /**
+     * Display name of the user-supplied chime, or `null` when the built-in chime is selected. The
+     * stored file itself is owned by `ChimeRepository`; this is only the label shown in Settings.
+     */
+    val customChimeName: Flow<String?> =
         context.settingsDataStore.data.map { prefs ->
-            prefs[chimeSoundKey] ?: "music_box_chime_positive"
+            prefs[customChimeNameKey]
         }
 
     val fastForwardSkipTime: Flow<String> =
@@ -222,9 +226,13 @@ constructor(
         }
     }
 
-    suspend fun setChimeSound(sound: String) {
+    suspend fun setCustomChimeName(name: String?) {
         context.settingsDataStore.edit { prefs ->
-            prefs[chimeSoundKey] = sound
+            if (name == null) {
+                prefs.remove(customChimeNameKey)
+            } else {
+                prefs[customChimeNameKey] = name
+            }
         }
     }
 

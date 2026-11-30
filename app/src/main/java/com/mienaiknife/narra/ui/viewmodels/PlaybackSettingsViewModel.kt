@@ -17,13 +17,23 @@ package com.mienaiknife.narra.ui.viewmodels
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mienaiknife.narra.R
+import com.mienaiknife.narra.domain.repository.ChimeImportResult
+import com.mienaiknife.narra.domain.repository.ChimeRejection
+import com.mienaiknife.narra.domain.repository.ChimeRepository
+import com.mienaiknife.narra.playback.ChimePlayer
 import com.mienaiknife.narra.playback.PlaybackSettingsManager
+import com.mienaiknife.narra.ui.UiText
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.io.InputStream
 import javax.inject.Inject
 
 @HiltViewModel
@@ -31,7 +41,12 @@ class PlaybackSettingsViewModel
 @Inject
 constructor(
     private val settingsManager: PlaybackSettingsManager,
+    private val chimeRepository: ChimeRepository,
+    private val chimePlayer: ChimePlayer,
 ) : ViewModel() {
+    private val _message = MutableStateFlow<UiText?>(null)
+    val message: StateFlow<UiText?> = _message.asStateFlow()
+
     val uiState: StateFlow<PlaybackSettingsUiState> =
         combine(
             settingsManager.fastForwardSkipTime,
@@ -42,10 +57,10 @@ constructor(
             settingsManager.pauseForInterruptions,
             settingsManager.autoPlayNext,
             settingsManager.playChimeAndTitle,
-            settingsManager.chimeSound,
+            settingsManager.customChimeName,
             settingsManager.readAltText,
             settingsManager.shortenHyperlinks,
-        ) { flows: Array<Any> ->
+        ) { flows: Array<Any?> ->
             PlaybackSettingsUiState(
                 fastForwardSkipTime = flows[0] as String,
                 rewindSkipTime = flows[1] as String,
@@ -55,7 +70,7 @@ constructor(
                 pauseForInterruptions = flows[5] as Boolean,
                 autoPlayNext = flows[6] as Boolean,
                 playChimeAndTitle = flows[7] as Boolean,
-                chimeSound = flows[8] as String,
+                customChimeName = flows[8] as String?,
                 readAltText = flows[9] as Boolean,
                 shortenHyperlinks = flows[10] as Boolean,
             )
@@ -64,6 +79,18 @@ constructor(
             started = SharingStarted.WhileSubscribed(5000),
             initialValue = PlaybackSettingsUiState(),
         )
+
+    init {
+        // The label lives in DataStore while the audio lives on disk, so a cleared data directory
+        // can leave a name with no file behind it. Fall back to the built-in chime instead of
+        // showing a selection that no longer plays.
+        viewModelScope.launch {
+            val name = settingsManager.customChimeName.first()
+            if (name != null && chimeRepository.customChimeFile() == null) {
+                settingsManager.setCustomChimeName(null)
+            }
+        }
+    }
 
     fun setFastForwardSkipTime(time: String) {
         viewModelScope.launch {
@@ -113,10 +140,40 @@ constructor(
         }
     }
 
-    fun setChimeSound(sound: String) {
+    /**
+     * Stores the audio behind [input] as the custom chime and plays it back so the user hears what
+     * they picked. Files that cannot be used leave the previous selection in place.
+     */
+    fun setCustomChime(displayName: String, input: InputStream) {
         viewModelScope.launch {
-            settingsManager.setChimeSound(sound)
+            val result = input.use { chimeRepository.importChime(displayName, it) }
+            when (result) {
+                is ChimeImportResult.Success -> {
+                    settingsManager.setCustomChimeName(displayName)
+                    chimePlayer.play()
+                }
+                is ChimeImportResult.Rejected -> {
+                    _message.value = result.reason.toUiText()
+                }
+            }
         }
+    }
+
+    fun clearCustomChime() {
+        viewModelScope.launch {
+            chimeRepository.clearCustomChime()
+            settingsManager.setCustomChimeName(null)
+        }
+    }
+
+    fun previewChime() {
+        viewModelScope.launch {
+            chimePlayer.play()
+        }
+    }
+
+    fun clearMessage() {
+        _message.value = null
     }
 
     fun setReadAltText(enabled: Boolean) {
@@ -129,5 +186,12 @@ constructor(
         viewModelScope.launch {
             settingsManager.setShortenHyperlinks(enabled)
         }
+    }
+
+    private fun ChimeRejection.toUiText(): UiText = when (this) {
+        ChimeRejection.UNSUPPORTED_FORMAT -> UiText.StringResource(R.string.message_chime_unsupported_format)
+        ChimeRejection.TOO_LARGE -> UiText.StringResource(R.string.message_chime_too_large)
+        ChimeRejection.TOO_LONG -> UiText.StringResource(R.string.message_chime_too_long)
+        ChimeRejection.UNREADABLE -> UiText.StringResource(R.string.message_chime_unreadable)
     }
 }

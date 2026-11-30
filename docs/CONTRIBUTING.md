@@ -136,6 +136,11 @@ contributions are licensed under the same terms. New dependencies must be licens
 Apache 2.0; verify that any Sherpa-ONNX models used are redistributable or clearly documented as
 user-sourced.
 
+Bundled media (fonts, sounds, images) must permit redistribution and commercial use, or F-Droid
+marks the app with the `NonFreeAssets` anti-feature. Record the source, license, and checksum of
+every shipped asset in [ASSETS.md](ASSETS.md); prefer assets generated in-repo over third-party
+packs whose terms only cover "use in a project".
+
 ## Secrets and Accounts
 
 - Never commit API keys or secrets. Use `local.properties` or environment variables.

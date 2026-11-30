@@ -279,6 +279,9 @@
     <string-array name="settings_search_keywords_chime_sound">
         <item>queue</item>
         <item>notification</item>
+        <item>custom</item>
+        <item>audio</item>
+        <item>upload</item>
     </string-array>
     <string-array name="settings_search_keywords_engine_selection">
         <item>tts</item>
@@ -461,6 +464,12 @@
     <string name="message_db_restored">Database restored. Restart app</string>
     <string name="message_restore_failed">Restore failed: %1$s</string>
 
+    <!-- Chime Messages -->
+    <string name="message_chime_unsupported_format">Choose an MP3, OGG, WAV, M4A, AAC, or FLAC file</string>
+    <string name="message_chime_too_large">That file is too large, choose one under 5 MB</string>
+    <string name="message_chime_too_long">That audio is too long, choose a clip under 10 seconds</string>
+    <string name="message_chime_unreadable">That file could not be played as audio</string>
+
     <!-- Plurals Equivalents (templates) -->
 
     <!-- Playback Service -->
@@ -488,9 +497,9 @@
     <string name="settings_playback_rw_hardware">Rewind hardware button</string>
     <string name="settings_playback_rw_hardware_desc">Customize rewind hardware button behavior</string>
     <string name="settings_playback_chime_sound">Chime sound</string>
-    <string name="settings_playback_chime_sound_desc">Choose the sound to play before the title</string>
-    <string name="settings_playback_chime_music_box">Music box</string>
-    <string name="settings_playback_chime_vibraphone">Vibraphone</string>
+    <string name="settings_playback_chime_sound_desc">Built-in chime, tap to choose your own audio file</string>
+    <string name="settings_playback_chime_preview">Preview</string>
+    <string name="settings_playback_chime_use_default">Use default</string>
     <string name="settings_voices_engine_selection_desc">Choose between Android TTS and on-device AI</string>
     <string name="settings_voices_android_settings_desc">Open system text-to-speech settings</string>
     <string name="settings_voices_noise_scale_title">Noise Scale</string>

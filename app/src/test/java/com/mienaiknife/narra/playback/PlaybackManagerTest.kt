@@ -53,7 +53,7 @@ class PlaybackManagerTest {
         repository = mock()
         whenever(repository.getQueueArticles()).thenReturn(flowOf(emptyList()))
         val ttsPlayer = TtsPlayer(context, FakeTtsEngine(), settingsManager)
-        manager = PlaybackManager(context, ttsPlayer, repository, settingsManager)
+        manager = PlaybackManager(context, ttsPlayer, repository, mock(), settingsManager)
     }
 
     @After

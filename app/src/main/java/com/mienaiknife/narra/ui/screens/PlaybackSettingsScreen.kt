@@ -15,19 +15,32 @@
  */
 package com.mienaiknife.narra.ui.screens
 
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.PreviewLightDark
+import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.rememberNavController
@@ -35,10 +48,12 @@ import com.mienaiknife.narra.R
 import com.mienaiknife.narra.playback.HardwareButtonAction
 import com.mienaiknife.narra.ui.components.BottomNavBar
 import com.mienaiknife.narra.ui.components.SettingDropDownItem
+import com.mienaiknife.narra.ui.components.SettingsActionRow
 import com.mienaiknife.narra.ui.components.SettingsScaffold
 import com.mienaiknife.narra.ui.components.SettingsSectionLabel
 import com.mienaiknife.narra.ui.components.SettingsSwitchRow
 import com.mienaiknife.narra.ui.components.flashHighlight
+import com.mienaiknife.narra.ui.theme.LocalNarraSpacing
 import com.mienaiknife.narra.ui.theme.NarraTheme
 import com.mienaiknife.narra.ui.viewmodels.PlaybackSettingsUiState
 import com.mienaiknife.narra.ui.viewmodels.PlaybackSettingsViewModel
@@ -50,6 +65,27 @@ fun PlaybackSettingsScreen(
     viewModel: PlaybackSettingsViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val message by viewModel.message.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+
+    LaunchedEffect(message) {
+        message?.let {
+            Toast.makeText(context, it.asString(context), Toast.LENGTH_SHORT).show()
+            viewModel.clearMessage()
+        }
+    }
+
+    val chooseChimeLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val input = runCatching { context.contentResolver.openInputStream(uri) }.getOrNull()
+        if (input == null) {
+            Toast.makeText(context, R.string.message_chime_unreadable, Toast.LENGTH_SHORT).show()
+            return@rememberLauncherForActivityResult
+        }
+        viewModel.setCustomChime(chimeDisplayName(context, uri), input)
+    }
 
     PlaybackSettingsContent(
         onBack = onBack,
@@ -59,7 +95,9 @@ fun PlaybackSettingsScreen(
         onPauseForInterruptionsChange = { viewModel.setPauseForInterruptions(it) },
         onAutoPlayNextChange = { viewModel.setAutoPlayNext(it) },
         onPlayChimeAndTitleChange = { viewModel.setPlayChimeAndTitle(it) },
-        onChimeSoundChange = { viewModel.setChimeSound(it) },
+        onChooseChime = { chooseChimeLauncher.launch(arrayOf("audio/*")) },
+        onPreviewChime = { viewModel.previewChime() },
+        onUseDefaultChime = { viewModel.clearCustomChime() },
         onFastForwardTimeChange = { viewModel.setFastForwardSkipTime(it) },
         onRewindTimeChange = { viewModel.setRewindSkipTime(it) },
         onFastForwardHardwareButtonChange = { viewModel.setFastForwardHardwareButton(it) },
@@ -78,7 +116,9 @@ fun PlaybackSettingsContent(
     onPauseForInterruptionsChange: (Boolean) -> Unit,
     onAutoPlayNextChange: (Boolean) -> Unit,
     onPlayChimeAndTitleChange: (Boolean) -> Unit,
-    onChimeSoundChange: (String) -> Unit,
+    onChooseChime: () -> Unit,
+    onPreviewChime: () -> Unit,
+    onUseDefaultChime: () -> Unit,
     onFastForwardTimeChange: (String) -> Unit,
     onRewindTimeChange: (String) -> Unit,
     onFastForwardHardwareButtonChange: (String) -> Unit,
@@ -226,23 +266,33 @@ fun PlaybackSettingsContent(
                 .flashHighlight(highlightSetting == "playChimeAndTitle"),
         )
 
-        val chimeOptions = listOf(
-            stringResource(R.string.settings_playback_chime_music_box) to "music_box_chime_positive",
-            stringResource(R.string.settings_playback_chime_vibraphone) to "vibraphone_chime_positive",
-        )
-        SettingDropDownItem(
+        val spacing = LocalNarraSpacing.current
+        SettingsActionRow(
             title = stringResource(R.string.settings_playback_chime_sound),
-            subtitle = stringResource(R.string.settings_playback_chime_sound_desc),
-            selectedValue = chimeOptions.firstOrNull { it.second == uiState.chimeSound }?.first
-                ?: uiState.chimeSound,
-            options = chimeOptions.map { it.first },
-            onValueChange = { label ->
-                chimeOptions.firstOrNull { it.first == label }?.second?.let(onChimeSoundChange)
-            },
+            subtitle = uiState.customChimeName
+                ?: stringResource(R.string.settings_playback_chime_sound_desc),
+            onClick = onChooseChime,
             modifier = Modifier
                 .bringIntoViewRequester(chimeSoundRequester)
                 .flashHighlight(highlightSetting == "chimeSound"),
-        )
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(spacing.layoutGap)) {
+                TextButton(
+                    onClick = onPreviewChime,
+                    contentPadding = PaddingValues(horizontal = 0.dp),
+                ) {
+                    Text(stringResource(R.string.settings_playback_chime_preview))
+                }
+                if (uiState.customChimeName != null) {
+                    TextButton(
+                        onClick = onUseDefaultChime,
+                        contentPadding = PaddingValues(horizontal = 0.dp),
+                    ) {
+                        Text(stringResource(R.string.settings_playback_chime_use_default))
+                    }
+                }
+            }
+        }
 
         SettingsSectionLabel(
             text = stringResource(R.string.settings_playback_voice_behavior_section),
@@ -284,6 +334,20 @@ private fun skipTimeLabel(storedValue: String): String {
     return pluralStringResource(R.plurals.unit_seconds, seconds, seconds)
 }
 
+/** The document's own name, used as the label for a custom chime in Settings. */
+private fun chimeDisplayName(context: Context, uri: Uri): String {
+    val storedName = runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { cursor ->
+                val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (index >= 0 && cursor.moveToFirst()) cursor.getString(index) else null
+            }
+    }.getOrNull()
+    return storedName?.takeIf { it.isNotBlank() }
+        ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+        ?: context.getString(R.string.settings_playback_chime_sound)
+}
+
 @PreviewLightDark
 @Composable
 fun PlaybackSettingsScreenPreview() {
@@ -301,7 +365,9 @@ fun PlaybackSettingsScreenPreview() {
                     onPauseForInterruptionsChange = {},
                     onAutoPlayNextChange = {},
                     onPlayChimeAndTitleChange = {},
-                    onChimeSoundChange = {},
+                    onChooseChime = {},
+                    onPreviewChime = {},
+                    onUseDefaultChime = {},
                     onFastForwardTimeChange = {},
                     onRewindTimeChange = {},
                     onFastForwardHardwareButtonChange = {},

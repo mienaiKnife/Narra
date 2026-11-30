@@ -17,7 +17,6 @@ package com.mienaiknife.narra.playback
 
 import android.content.Context
 import android.content.Intent
-import android.media.MediaPlayer
 import android.os.Build
 import android.widget.Toast
 import androidx.annotation.OptIn
@@ -51,7 +50,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlin.coroutines.resume
 import kotlin.time.Duration.Companion.milliseconds
 
 @OptIn(UnstableApi::class)
@@ -60,6 +58,7 @@ class PlaybackManager @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val ttsPlayer: TtsPlayer,
     private val repository: ArticleRepository,
+    private val chimePlayer: ChimePlayer,
     val settingsManager: PlaybackSettingsManager,
 ) {
     internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -358,7 +357,7 @@ class PlaybackManager @Inject constructor(
                             // Request audio focus before playing chime and announcement
                             ttsPlayer.requestAudioFocus()
 
-                            playChime()
+                            chimePlayer.play()
                             // Small delay to let the chime breathe
                             delay(300.milliseconds)
 
@@ -444,37 +443,6 @@ class PlaybackManager @Inject constructor(
                 // Queue finished, stop player and release locks
                 ttsPlayer.stop()
             }
-        }
-    }
-
-    private suspend fun playChime() {
-        try {
-            val soundName = settingsManager.chimeSound.first()
-            val resId = when (soundName) {
-                "music_box_chime_positive" -> R.raw.music_box_chime_positive
-                "vibraphone_chime_positive" -> R.raw.vibraphone_chime_positive
-                else -> 0
-            }
-            if (resId != 0) {
-                val mediaPlayer = MediaPlayer.create(context, resId) ?: return
-                kotlinx.coroutines.suspendCancellableCoroutine { continuation ->
-                    mediaPlayer.setOnCompletionListener {
-                        it.release()
-                        if (continuation.isActive) continuation.resume(Unit)
-                    }
-                    mediaPlayer.setOnErrorListener { mp, _, _ ->
-                        mp.release()
-                        if (continuation.isActive) continuation.resume(Unit)
-                        true
-                    }
-                    mediaPlayer.start()
-                    continuation.invokeOnCancellation {
-                        mediaPlayer.release()
-                    }
-                }
-            }
-        } catch (e: Exception) {
-            android.util.Log.e("PlaybackManager", "Error playing chime", e)
         }
     }
 

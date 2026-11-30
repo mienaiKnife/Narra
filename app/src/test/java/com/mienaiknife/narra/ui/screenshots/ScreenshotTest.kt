@@ -426,7 +426,9 @@ class ScreenshotTest {
                     onPauseForInterruptionsChange = {},
                     onAutoPlayNextChange = {},
                     onPlayChimeAndTitleChange = {},
-                    onChimeSoundChange = {},
+                    onChooseChime = {},
+                    onPreviewChime = {},
+                    onUseDefaultChime = {},
                     onFastForwardTimeChange = {},
                     onRewindTimeChange = {},
                     onFastForwardHardwareButtonChange = {},
@@ -449,7 +451,34 @@ class ScreenshotTest {
                     onPauseForInterruptionsChange = {},
                     onAutoPlayNextChange = {},
                     onPlayChimeAndTitleChange = {},
-                    onChimeSoundChange = {},
+                    onChooseChime = {},
+                    onPreviewChime = {},
+                    onUseDefaultChime = {},
+                    onFastForwardTimeChange = {},
+                    onRewindTimeChange = {},
+                    onFastForwardHardwareButtonChange = {},
+                    onRewindHardwareButtonChange = {},
+                    onReadAltTextChange = {},
+                    onShortenHyperlinksChange = {},
+                )
+            }
+        }
+    }
+
+    @Test
+    fun playbackSettings_CustomChime() {
+        paparazzi.snapshot {
+            SnapshotSurface {
+                PlaybackSettingsContent(
+                    onBack = {},
+                    uiState = PlaybackSettingsUiState(customChimeName = "morning-bell.mp3"),
+                    onPauseOnDisconnectChange = {},
+                    onPauseForInterruptionsChange = {},
+                    onAutoPlayNextChange = {},
+                    onPlayChimeAndTitleChange = {},
+                    onChooseChime = {},
+                    onPreviewChime = {},
+                    onUseDefaultChime = {},
                     onFastForwardTimeChange = {},
                     onRewindTimeChange = {},
                     onFastForwardHardwareButtonChange = {},

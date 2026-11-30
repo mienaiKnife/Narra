@@ -39,6 +39,13 @@ Stores the user's word/phrase pronunciations in the settings DataStore. The lexi
 them to the merged Sherpa-ONNX lexicon, and the pronunciation settings screen reads and edits them;
 see [TTS_ENGINES.md#custom-pronunciations](TTS_ENGINES.md#custom-pronunciations).
 
+### `ChimeRepository`
+Owns the optional user-supplied chime that plays before a queued article's title. Imported audio is
+validated (supported container, 5 MB and 10 s limits, decodable) and copied into
+`filesDir/chimes/`; `PlaybackSettingsManager` only stores the display name. `ChimePlayer` plays the
+stored file, falling back to the bundled `chime_default` resource when there is none or it fails to
+load. The bundled chime is synthesized in-repo; see [ASSETS.md](ASSETS.md).
+
 ## Data Persistence
 
 Narra uses **Room** for local persistence, ensuring that all articles and settings are available offline.
