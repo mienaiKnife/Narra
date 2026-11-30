@@ -1188,8 +1188,15 @@ class SherpaTtsEngine @Inject constructor(
             val sentences = mutableListOf<IntRange>()
             var start = 0
             var index = 0
+            // Depth of '(' and '[' at the current position: a period inside an unclosed bracket is
+            // part of an aside such as "(e.g. a hazard symbol)" and cannot end a sentence.
+            var openBrackets = 0
             while (index < text.length) {
                 val c = text[index]
+                when (c) {
+                    '(', '[' -> openBrackets++
+                    ')', ']' -> openBrackets = (openBrackets - 1).coerceAtLeast(0)
+                }
                 // A decimal point is not a sentence end ("3.14" survives normalization edge cases).
                 val isDecimalPoint =
                     c == '.' &&
@@ -1197,7 +1204,10 @@ class SherpaTtsEngine @Inject constructor(
                         index + 1 < text.length &&
                         text[index - 1].isDigit() &&
                         text[index + 1].isDigit()
-                if (c in SENTENCE_TERMINATORS && !isDecimalPoint) {
+                // Abbreviations and initialisms ("Mr.", "e.g.", "U.S.", "J. R. R.") end with a
+                // period that is not a sentence end either.
+                val isAbbreviationPoint = c == '.' && isAbbreviationPeriod(text, index)
+                if (c in SENTENCE_TERMINATORS && !isDecimalPoint && !isAbbreviationPoint && openBrackets == 0) {
                     var end = index + 1
                     while (end < text.length && text[end] in SENTENCE_TERMINATORS) end++
                     while (end < text.length && text[end] in SENTENCE_CLOSERS) end++
@@ -1211,6 +1221,60 @@ class SherpaTtsEngine @Inject constructor(
             if (start < text.length) addSentence(text, start, text.length, sentences)
 
             return mergeShortSentences(text, sentences, minWords)
+        }
+
+        /**
+         * Abbreviations whose trailing period does not end a sentence. Compared lower-case against
+         * the dotted run that contains the period, so "e.g." is recognized at either dot.
+         */
+        private val SENTENCE_ABBREVIATIONS = setOf(
+            "mr.",
+            "mrs.",
+            "ms.",
+            "dr.",
+            "prof.",
+            "st.",
+            "sr.",
+            "jr.",
+            "vs.",
+            "etc.",
+            "e.g.",
+            "i.e.",
+            "a.m.",
+            "p.m.",
+            "no.",
+            "fig.",
+            "approx.",
+        )
+
+        /** Longest segment of a dotted initialism such as "U.S." or "Ph.D.". */
+        private const val DOTTED_INITIALISM_MAX_SEGMENT = 3
+
+        /**
+         * Whether the period at [periodIndex] belongs to an abbreviation or a dotted initialism
+         * rather than ending a sentence.
+         *
+         * The whole run of letters and dots around the period is inspected, so a split can never
+         * fall between the letters of "e.g.", "U.S." or "Ph.D."; a single capital letter is an
+         * initial, as in "J. R. R. Tolkien". Returns false for anything that is not a period.
+         */
+        internal fun isAbbreviationPeriod(text: String, periodIndex: Int): Boolean {
+            if (periodIndex !in text.indices || text[periodIndex] != '.') return false
+            var start = periodIndex
+            while (start > 0 && (text[start - 1].isLetter() || text[start - 1] == '.')) start--
+            var end = periodIndex
+            while (end < text.length && (text[end].isLetter() || text[end] == '.')) end++
+            val run = text.substring(start, end)
+            if (run.lowercase() in SENTENCE_ABBREVIATIONS) return true
+
+            val segments = run.split('.').filter { it.isNotEmpty() }
+            if (segments.size >= 2 && segments.all { it.length <= DOTTED_INITIALISM_MAX_SEGMENT }) {
+                return true
+            }
+            return segments.size == 1 &&
+                segments[0].length == 1 &&
+                segments[0][0].isUpperCase() &&
+                run.endsWith('.')
         }
 
         private fun addSentence(text: String, from: Int, to: Int, sentences: MutableList<IntRange>) {

@@ -170,6 +170,101 @@ class SherpaTtsEngineTest {
     }
 
     @Test
+    fun testSplitIntoSentencesKeepsDottedAbbreviationInsideParentheses() {
+        // Regression: "e." used to end a segment, so the engine received "…(e." then "g., a …".
+        val text = "Symbols such as pictograms (e.g., a hazard symbol) are used."
+        val sentences = SherpaTtsEngine.splitIntoSentences(text, minWords = 1).map { text.substring(it) }
+
+        assertEquals(listOf(text), sentences)
+    }
+
+    @Test
+    fun testSplitIntoSentencesKeepsTitlesAndNameAbbreviations() {
+        val text = "He met the Director-General of UNESCO, Mr. Rene Maheu, who said hello."
+        val sentences = SherpaTtsEngine.splitIntoSentences(text, minWords = 1).map { text.substring(it) }
+
+        assertEquals(listOf(text), sentences)
+    }
+
+    @Test
+    fun testSplitIntoSentencesKeepsDottedInitialisms() {
+        val text = "He was the then U.S. Commissioner of Education for the state."
+        val sentences = SherpaTtsEngine.splitIntoSentences(text, minWords = 1).map { text.substring(it) }
+
+        assertEquals(listOf(text), sentences)
+    }
+
+    @Test
+    fun testSplitIntoSentencesKeepsAbbreviationCases() {
+        val cases = listOf(
+            "Mrs. Jones and Ms. Smith met Prof. Adams at St. Mary.",
+            "They compared the two designs vs. the older model.",
+            "Bring paper, pens, etc. and a notebook.",
+            "The meeting starts at nine a.m. tomorrow morning.",
+            "The bus leaves at five p.m. sharp.",
+            "See Fig. 3 for the layout and approx. sizes.",
+            "Chapter No. 4 covers this in detail.",
+            "She earned a Ph.D. in physics last year.",
+            "The U.K. and the U.S.A. signed the treaty.",
+        )
+        cases.forEach { text ->
+            assertEquals(text, listOf(text), SherpaTtsEngine.splitIntoSentences(text, minWords = 1).map { text.substring(it) })
+        }
+    }
+
+    @Test
+    fun testSplitIntoSentencesKeepsSingleLetterInitials() {
+        val text = "J. R. R. Tolkien wrote the books."
+        val sentences = SherpaTtsEngine.splitIntoSentences(text, minWords = 1).map { text.substring(it) }
+
+        assertEquals(listOf(text), sentences)
+    }
+
+    @Test
+    fun testSplitIntoSentencesKeepsAbbreviationPeriodInsideBrackets() {
+        val text = "These are signals (e.g., braille). Next sentence follows here."
+        val sentences = SherpaTtsEngine.splitIntoSentences(text, minWords = 1).map { text.substring(it) }
+
+        assertEquals(listOf("These are signals (e.g., braille).", "Next sentence follows here."), sentences)
+    }
+
+    @Test
+    fun testSplitIntoSentencesStillSplitsAfterAbbreviationsEndingASentence() {
+        val text = "Mr. Smith arrived at 9. He was late."
+        val sentences = SherpaTtsEngine.splitIntoSentences(text, minWords = 1).map { text.substring(it) }
+
+        assertEquals(listOf("Mr. Smith arrived at 9.", "He was late."), sentences)
+    }
+
+    @Test
+    fun testSplitIntoSentencesRangesStayValid() {
+        val text = "Symbols such as pictograms (e.g., a hazard symbol) are used. " +
+            "Mr. Rene Maheu of the U.S. Commission said so. J. R. R. Tolkien agreed!"
+        val sentences = SherpaTtsEngine.splitIntoSentences(text, minWords = 1)
+
+        assertTrue(sentences.isNotEmpty())
+        var previousLast = -1
+        sentences.forEach { range ->
+            assertTrue("range start out of bounds: $range", range.first in text.indices)
+            assertTrue("range end out of bounds: $range", range.last in text.indices)
+            assertTrue("range is empty: $range", range.first <= range.last)
+            assertTrue("ranges overlap or are out of order: $range", range.first > previousLast)
+            assertTrue("range is whitespace only: $range", text.substring(range).isNotBlank())
+            previousLast = range.last
+        }
+    }
+
+    @Test
+    fun testIsAbbreviationPeriod() {
+        assertTrue(SherpaTtsEngine.isAbbreviationPeriod("e.g.", 1))
+        assertTrue(SherpaTtsEngine.isAbbreviationPeriod("the U.S. Commissioner", 7))
+        assertTrue(SherpaTtsEngine.isAbbreviationPeriod("J. R. R. Tolkien", 1))
+        assertTrue(SherpaTtsEngine.isAbbreviationPeriod("signed by Mr. Smith", 12))
+        assertFalse(SherpaTtsEngine.isAbbreviationPeriod("One sentence. Two", 12))
+        assertFalse(SherpaTtsEngine.isAbbreviationPeriod("text without period", 4))
+    }
+
+    @Test
     fun testSplitIntoSentencesSplitsOnceEnoughWordsAccumulate() {
         val text = "This first sentence has six words. This second sentence also has six words."
         val sentences = SherpaTtsEngine.splitIntoSentences(text).map { text.substring(it) }
