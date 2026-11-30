@@ -20,13 +20,15 @@ built with Jetpack Compose and Material 3, with a small custom theme in
 3. **Quiet, tonal surfaces.** Grouping comes from `surfaceContainer` against `background`, not
    from shadows. The app is intentionally flat.
 4. **One structural rhythm.** Top-level screens share the same header, side padding, and section
-   spacing. Settings screens share the same rows. Novel layouts should reuse those patterns.
+   spacing, and those values live in the `LocalNarraSpacing` tokens rather than in individual
+   screens. Settings screens share the same rows. Novel layouts should reuse those patterns.
 5. **Legible at every size.** Type scales with the system font scale, long titles shrink or
    truncate instead of clipping, and an OpenDyslexic font option is available.
 6. **Touch first.** Rows are full-width targets, icon buttons keep the 48 dp minimum, and the
    primary playback control is large and obvious.
-7. **Accessible by construction.** Every user-visible string comes from resources, icons have
-   meaningful descriptions, RTL icons are mirrored, and color is never the only signal.
+7. **Accessible by construction.** Every user-visible string comes from resources and ends without
+   a period, icons have meaningful descriptions, RTL icons are mirrored, and color is never the
+   only signal.
 8. **Verify visually.** A UI change is not done until its previews and screenshot tests render in
    both light and dark themes.
 
@@ -36,7 +38,7 @@ built with Jetpack Compose and Material 3, with a small custom theme in
 | --- | --- |
 | Color palette and Material color schemes | `ui/theme/Color.kt` |
 | Type scale and bundled fonts | `ui/theme/Type.kt` |
-| Theme composable, spacing local, edge-to-edge | `ui/theme/Theme.kt` |
+| Theme composable, spacing scale (`NarraSpacing`), edge-to-edge | `ui/theme/Theme.kt` |
 | User theme and reader preferences | `ui/theme/ThemeManager.kt`, `ThemeViewModel.kt` |
 | Shared UI components | `ui/components/` |
 | Screens and screen-level layout | `ui/screens/` |
@@ -179,30 +181,119 @@ formula when changing reader typography.
 
 ### Spacing
 
-The base unit is 4 dp. These values recur across the app:
+Spacing is a scale, not a set of per-screen numbers. The scale is `NarraSpacing` in
+`ui/theme/Theme.kt`, read through `LocalNarraSpacing.current`, and the tokens are named for the
+context they space, so a screen asks for *what* it is separating instead of picking a value:
 
-| Space | Use |
+```kotlin
+val spacing = LocalNarraSpacing.current
+Column(verticalArrangement = Arrangement.spacedBy(spacing.sectionGap)) {
+    // Sections
+}
+```
+
+The scale sits on a 4 dp grid. **Never hardcode a gap, gutter, or inset in a screen or component**;
+if a new context appears, add a named token to `NarraSpacing`, document it in the table below, and
+reuse it. Fixed component dimensions (icon sizes, thumbnails, stroke widths, breakpoints) are not
+spacing and stay as literal `dp` constants in the component that owns them — see
+[Sizes That Are Not Spacing](#sizes-that-are-not-spacing).
+
+| Token | Value | Use |
+| --- | --- | --- |
+| `itemVertical` | 4 dp (0 dp with OpenDyslexic3) | Title-to-subtitle gap inside a row, card, or caption stack. Never a literal `4.dp`. |
+| `inlineGap` | 8 dp | Icon-to-label, inline metadata beside a value, a control and its caption, tight gaps inside a row. |
+| `mediaGap` | 12 dp | A 64 dp thumbnail and its text block. |
+| `screenHorizontal` | 16 dp | Page gutter, header inset, and the inset owned by a full-bleed list row. |
+| `layoutGap` | 16 dp | Above and below a screen header; between stacked list rows; Material's leading-content gap. |
+| `rowVertical` | 8 dp | Vertical padding of one settings row. |
+| `sectionGap` | 24 dp | Between major sections, between settings groups, between a form field and its action group. |
+| `sectionLabelBottom` | 8 dp | A section heading and the first row beneath it. |
+| `cardPadding` | 12 dp | Inside a compact card (`ArticleCard`, Add-screen action cards). |
+| `cardGap` | 12 dp | Between sibling cards in a row or column. |
+| `sheetPadding` | 24 dp | Bottom-sheet content gutter and bottom clearance. |
+| `readerHorizontal` | 24 dp | The reader's prose gutter. |
+| `fieldGap` | 12 dp | Stacked text fields in one dialog. |
+| `listBottom` | 32 dp | Final scroll clearance at the end of a screen or list. |
+| `statePadding` | 32 dp | Outer padding of a centered empty or error state. |
+
+#### Page chrome
+
+- The route root paints `background` and applies `statusBarsPadding()`; the header and
+  `SettingsScaffold` content use `screenHorizontal`; `layoutGap` separates the header from the
+  content; every scroll container ends with `listBottom`.
+- `TopLevelScreen` already owns the top spacer, the header, the optional `meta` line, and the gap
+  below them. Screens must not re-add a header gap (no `PaddingValues(top = …)` on the list that
+  follows) — doing so doubles the 16 dp.
+- Full-bleed row screens (Settings, About, Licenses, Queue, Inbox, History, Feeds, feed articles)
+  keep `horizontalPadding = 0.dp` and let each row own the `screenHorizontal` inset, so ripples and
+  dividers reach the screen edge.
+- The reader is the one exception: prose uses `readerHorizontal`, and its overlay bars use
+  `inlineGap` horizontally and `layoutGap` below.
+
+#### Sections and groups
+
+- `sectionGap` separates groups. The first group on a screen gets no extra top gap:
+  `SettingsSectionLabel(first = true)`, or a carousel heading with no top padding.
+- `sectionLabelBottom` separates a heading from its first row.
+- A heading that carries a trailing control (`VoiceSectionHeader`) keeps the control on the same
+  centred 48 dp row; the group gap belongs to the row, not to the heading text.
+- A screen with carousels uses `sectionGap` *between* sections and `listBottom` *after the last
+  one* — never both at the same boundary. One gap per boundary is the rule that keeps the home
+  screen's bottom from ending up at 56 dp.
+
+#### Lists and rows
+
+- Stacked media rows (`QueueItem`, `FeedItem`) are separated by `layoutGap`.
+- A settings row is a full-width clickable/toggleable target with `rowVertical` vertical padding, so
+  neighbouring rows end up 16 dp apart.
+- Title-to-subtitle is always `itemVertical`, which is what makes OpenDyslexic3 work.
+- Inside a media row: leading drag handle/thumbnail inset `screenHorizontal`, thumbnail-to-text
+  `mediaGap`, text-to-trailing-control `inlineGap`, and the trailing control `screenHorizontal` from
+  the edge. Timestamps that flank a progress bar use `inlineGap` on both sides.
+- The `QueueItem` drag handle (32 × 48 dp), thumbnail (64 dp, 12 dp radius), and play affordance
+  (42 dp, 1.5 dp border) are sizes, not spacing.
+
+#### Cards and containers
+
+- Compact cards use `cardPadding` internally and `cardGap` between siblings.
+- Grouped containers that hold list rows (`VoiceDataBox`, the pronunciation list) keep their rows
+  full-bleed; a bare message inside one uses `layoutGap`, and dividers are inset by
+  `screenHorizontal`.
+- `ArticleCard` uses `cardPadding` around its title/source block.
+
+#### Sheets, dialogs, and centered states
+
+- Bottom sheets use `sheetPadding` (24 dp) for custom content and bottom clearance, `layoutGap`
+  between stacked blocks, and `inlineGap` between side-by-side buttons. In a sheet, full-width list
+  rows keep their own 16 dp inset.
+- `AlertDialog` keeps Material 3's outer, title, and button padding; stacked fields inside the text
+  slot use `fieldGap`.
+- `EmptyState` and `ErrorView` share one centered rhythm: `statePadding` outer, `layoutGap` from
+  icon to title, `inlineGap` from title to description, `sectionGap` from description to the action
+  row, and `layoutGap` between side-by-side actions.
+
+#### Sizes That Are Not Spacing
+
+| Size | Use |
 | --- | --- |
-| 4 dp | Title-to-subtitle gap via `LocalNarraSpacing.itemVertical`; compact internal gaps |
-| 8 dp | Vertical padding on settings rows; gap between a control and its label |
-| 12 dp | Gap between thumbnail and text; gap between cards in a horizontal carousel |
-| 16 dp | Standard horizontal screen padding; top spacer above the header; gap below the header; **gap between list rows**; section heading bottom padding; leading-icon side spacing in list rows |
-| 24 dp | Gap between major sections and settings groups; reader horizontal padding; bottom-sheet content padding |
-| 32 dp | Final scroll spacer; back-arrow icon size |
-| 48 dp | Minimum height for top-level header rows and touch targets |
+| 24 dp | `NarraListItem` leading icon |
+| 32 dp | Header action and overflow icon; back arrow |
+| 48 dp | Minimum header row height and touch target |
 | 56 dp | Reader scroll-to-current FAB |
-| 64 dp | List and mini-player thumbnails; empty-state icon |
-| 140 dp | Article card width and image height |
-| 260 dp | Maximum height of the voice list |
-| 400 dp | Maximum bottom-navigation content width on tablets |
+| 64 dp | List, feed, and mini-player thumbnails; empty-state icon; playback icon |
+| 140 dp | Article card width and image height; reader table column width |
+| 260 dp | Maximum voice list height (`voiceListMaxHeight`) |
+| 400 dp | Maximum bottom-navigation and reader-control content width on tablets |
 | 600 dp | `smallestScreenWidthDp` breakpoint for tablet layout |
 
 Never hand-roll the tab skeleton. Top-level tabs ("Home", "Queue", "Add", "Inbox", "Settings") use
-`TopLevelScreen`, which applies the status bar inset, the 16 dp spacer, a 48 dp header without a
-back arrow, an optional one-line `meta` summary (for example the queue count and remaining time),
-and the 16 dp gap below the header:
+`TopLevelScreen`, which applies the status bar inset, the `layoutGap` spacer, a 48 dp header without
+a back arrow, an optional one-line `meta` summary (for example the queue count and remaining time),
+and the `layoutGap` gap below the header:
 
 ```kotlin
+val spacing = LocalNarraSpacing.current
+
 TopLevelScreen(
     title = stringResource(R.string.nav_queue),
     headerActions = {
@@ -219,7 +310,7 @@ TopLevelScreen(
             text = queueSummary,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 16.dp),
+            modifier = Modifier.padding(horizontal = spacing.screenHorizontal),
         )
     },
 ) {
@@ -234,11 +325,11 @@ TopLevelScreen(
 ```
 
 Sub-screens use `ScreenHeader` instead. Settings sub-screens use `SettingsScaffold`, which supplies
-`ScreenHeader`, a 16 dp horizontal gutter, the scroll container, and the 32 dp final spacer. A
-sub-screen made only of full-width `NarraListItem` rows (About, Licenses) passes
-`horizontalPadding = 0.dp` so its rows align with the top-level Settings list. Do not introduce a
-`TopAppBar`; the app deliberately uses the flat in-content header. Header actions are
-`OverflowMenu` (a 32 dp `MoreVert` icon), not the navigation `Menu` icon.
+`ScreenHeader`, the `screenHorizontal` gutter (overridable via `horizontalPadding`), the scroll
+container, and the `listBottom` final spacer. A sub-screen made only of full-width `NarraListItem`
+rows (About, Licenses) passes `horizontalPadding = 0.dp` so its rows align with the top-level
+Settings list. Do not introduce a `TopAppBar`; the app deliberately uses the flat in-content header.
+Header actions are `OverflowMenu` (a 32 dp `MoreVert` icon), not the navigation `Menu` icon.
 
 ### Shapes
 
@@ -252,7 +343,7 @@ sub-screen made only of full-width `NarraListItem` rows (About, Licenses) passes
 | 24 dp | Outlined text fields everywhere (pill-like) |
 | `MaterialTheme.shapes.small` | Reader block quotes, via the theme's small shape |
 | `MaterialTheme.shapes.medium` | Reader images |
-| `CircleShape` | Reader FAB, queue play/pause affordance, scrollbar thumb |
+| `CircleShape` | Reader FAB, queue play/pause affordance |
 
 Use the values above rather than inventing a new radius. Dialogs, menus, and modal bottom sheets
 keep their Material 3 defaults.
@@ -288,24 +379,24 @@ Reuse these before building a one-off version. They live in `ui/components/`.
 
 ### `TopLevelScreen`
 
-The skeleton for the five tabs. It owns `statusBarsPadding`, the 16 dp top spacer, the 48 dp header
-row (`TopLevelScreenHeader`), the optional `meta` line, and the 16 dp gap below the header. Use it
-instead of assembling a `Column` in each tab.
+The skeleton for the five tabs. It owns `statusBarsPadding`, the `layoutGap` top spacer, the 48 dp
+header row (`TopLevelScreenHeader`), the optional `meta` line, and the `layoutGap` gap below the
+header. Use it instead of assembling a `Column` in each tab.
 
 ### `ScreenHeader`
 
 The sub-screen header: 32 dp back arrow, `headlineSmall` title with ellipsis, optional trailing
-actions, and 16 dp horizontal padding. Every screen reached by pushing a route uses it. Use
+actions, and the `screenHorizontal` gutter. Every screen reached by pushing a route uses it. Use
 `Icons.AutoMirrored.Filled.ArrowBack` so RTL is handled.
 
 ### `SettingsScaffold`
 
 The skeleton for settings sub-screens. It supplies `statusBarsPadding`, an optional engine-init
-`LinearProgressIndicator`, `ScreenHeader`, a horizontal gutter (16 dp by default, overridable via
-`horizontalPadding`), a vertical scroll container, and the 32 dp final spacer. Pass
-`horizontalPadding = 0.dp` for screens that are only full-width list rows so those rows stay
-full-bleed like the top-level Settings list. Screens do not add their own scroll container or
-trailing spacer.
+`LinearProgressIndicator`, `ScreenHeader`, the `screenHorizontal` gutter (overridable via
+`horizontalPadding`, which defaults to the theme token), a vertical scroll container, and the
+`listBottom` final spacer. Pass `horizontalPadding = 0.dp` for screens that are only full-width list
+rows so those rows stay full-bleed like the top-level Settings list. Screens do not add their own
+scroll container or trailing spacer.
 
 ### `OverflowMenu`
 
@@ -329,6 +420,10 @@ play/pause icon, and a 5 dp progress bar clipped to 2 dp using `primary` over
 `primaryContainer`. The thumbnail falls back to a source-specific icon (EPUB, RSS, or web) while
 the image loads. Tapping the strip opens the reader.
 
+Spacing: the thumbnail-to-text gap is `mediaGap`, the play/pause button carries `inlineGap` on all
+four sides (so it sits 8 dp from the strip's top, bottom, and trailing edge), and the title/source
+pair uses `itemVertical`.
+
 ### `ArticleCard` and `QueueItem`
 
 Both use a 64/140 dp image area with the same RSS/EPUB/web fallback icons and dim finished content
@@ -343,13 +438,13 @@ tap opens the item menu with played, queue, and visit-site actions.
 `SettingsSectionLabel` implement the standard settings pattern. Reuse them instead of hand-rolling a
 row; a hand-rolled switch loses the whole-row `Role.Switch` target and drifts from the shared colors.
 
-- group headings use `SettingsSectionLabel` (`titleMedium` in `primary`, 24 dp above and 8 dp below;
-  the first group on a screen passes `first = true`);
+- group headings use `SettingsSectionLabel` (`titleMedium` in `primary`, `sectionGap` above and
+  `sectionLabelBottom` below; the first group on a screen passes `first = true`);
 - a heading that carries a trailing control (the Voices language filter, its Reset button) centres
   that control on the heading's line: the control is a 48 dp touch target, so the heading and the
   control share a centred 48 dp row and the group gap is applied to the row. Padding the heading
   text instead leaves the control sitting above the heading;
-- full-width clickable/toggleable row with 8 dp vertical padding — do not override the padding;
+- full-width clickable/toggleable row with `rowVertical` padding — do not override the padding;
 - `bodyLarge` title and `bodyMedium` subtitle in `onSurfaceVariant`;
 - title-to-subtitle gap from `LocalNarraSpacing.current.itemVertical`;
 - switch thumb/track colors come from `NarraSwitch` (`primary`/`primaryContainer` when checked,
@@ -357,7 +452,21 @@ row; a hand-rolled switch loses the whole-row `Role.Switch` target and drifts fr
 - sliders use `SettingsSliderRow`, which owns the label/description rhythm and the primary over
   `primaryContainer` track;
 - dropdown rows use `SettingDropDownItem` (current value in `primary`, radio buttons in the menu) and
-  expose `enabled` for engine-initializing states. There is no second dropdown idiom;
+  expose `enabled` for engine-initializing states. Every single-select menu — rows and the compact
+  filters below — marks its options with `NarraDropdownMenuItem`, so there is one dropdown
+  vocabulary, not two;
+- a filter that belongs to a list (the Voices language filter) is not a setting row: it is transient
+  view state, so it stays on its section heading as the trailing control instead of taking a row of
+  its own. Its trigger is a `TextButton` in `bodyLarge` `primary` with an `ArrowDropDown` icon and
+  `contentPadding = PaddingValues(horizontal = 0.dp)`; its label names the value only, so the
+  control carries a content description saying what it filters (`Voice language filter: English`).
+  Because it is compact and labels no setting, the caret is the only expansion cue — setting rows
+  still show no caret;
+- a row that both navigates and owns secondary actions uses `SettingsActionRow` with those actions in
+  its trailing `content` slot: a `Row` with `layoutGap` between `TextButton`s whose
+  `contentPadding = PaddingValues(horizontal = 0.dp)` aligns their labels with the row text. The
+  whole-row click stays the primary action (for example choosing a file) while the buttons do
+  something else (preview, use default); never make the primary action one of the buttons;
 - rows that opt into search highlighting pass `bringIntoViewRequester(...)` and
   `flashHighlight(...)` through the row `modifier`.
 
@@ -367,9 +476,17 @@ structured `VoiceProfile`: quality, accent, and gender or voice count, for examp
 hand-write a description or place free-form copy in the catalog. The line uses `bodyMedium` in
 `onSurfaceVariant`, and its ` · ` separator is a `translatable="false"` string resource.
 
-Settings screens label each group with `titleMedium` in `primary`, separate groups with 24 dp, and
-end the scroll with a 32 dp spacer. When adding a setting, add it to `SettingsSearchData` and use a
-`BringIntoViewRequester` plus `flashHighlight` when the search result navigates to it.
+The Voice data heading carries a filter dropdown that opens on the language the UI is set to
+(falling back to all languages when the catalog has no voices in it), offers `Downloaded` to show
+only the voices stored on the device, and lists the remaining voices alphabetically by name. It is
+view state, not a persisted preference: the selection survives process death through its saved-state
+key and resets with the app. Its menu items come from `NarraDropdownMenuItem`, the same component
+`SettingDropDownItem` uses.
+
+Settings screens label each group with `titleMedium` in `primary`, separate groups with
+`sectionGap`, and end the scroll with `listBottom`. When adding a setting, add it to
+`SettingsSearchData` and use a `BringIntoViewRequester` plus `flashHighlight` when the search
+result navigates to it.
 
 ### `NarraListItem`
 
@@ -407,10 +524,27 @@ screen, the pronunciation editor, and the reader search sheet.
 
 ### `NarraScrollbar`
 
-An overlay scrollbar for `LazyListState` or `ScrollState`. It has a 16 dp-wide interaction strip and
-a 4 dp circular thumb at `onSurface` 30% opacity. It appears while scrolling or dragging and fades
-after 1.5 s. Place it inside a `Box` aligned to `Alignment.CenterEnd`, as the queue, inbox, feed, and
-history lists do.
+An overlay scrollbar for `LazyListState`. It has a 16 dp-wide interaction strip and a 4 dp pill thumb
+(2 dp radius) at `onSurface` 30% opacity. It appears while scrolling or dragging and fades after
+1.5 s. The thumb tracks the content directly, with no easing or animation — easing reads as lag, so
+never animate the thumb to hide a jumpy position; fix the position instead. Its geometry is computed
+in the draw phase, so scrolling only redraws the thumb instead of recomposing or remeasuring it.
+Pressing or dragging anywhere on the strip scrubs the list to that position. Place it inside a `Box`
+aligned to `Alignment.CenterEnd`, as the queue, inbox, feed, and history lists do. Screens with their
+own overlay controls inset the track with `topPadding`/`bottomPadding` instead of letting it run under
+them: the reader measures its top bar and playback controls and adds `inlineGap` on both sides, so the
+track starts just below the bar and ends just above the controls at any font scale, status-bar inset
+or tablet width. Keep the measured height when a bar fades out rather than resetting it to 0 dp, so
+the track does not resize when the controls hide.
+
+The thumb position comes from `LazyListScrollMetrics`, which caches the measured height of every item
+once it has been laid out, rather than from `ScrollableState.scrollIndicatorState`, whose
+visible-item average rescales the items above the viewport whenever their heights differ. Lists with
+uniformly sized rows need nothing extra. Lists that mix very different heights pass `itemSizeHints`
+— one relative height per item, in list order — so items that have not been laid out yet are still
+estimated correctly; the reader derives them from block type and text length
+(`ContentBlock.estimatedHeightHint()`). Remember the hints on the content they describe, which also
+resets the height cache when that content changes.
 
 ### Empty, Loading, and Error States
 
@@ -430,35 +564,58 @@ Use `AlertDialog` for destructive confirmations with `containerColor =
 surfaceContainer`; the confirm action uses `error` text. Use `ModalBottomSheet` for sort, sleep
 timer, and search. Keep actions in sentence case and put the destructive action last.
 
+Bottom-sheet custom content uses `sheetPadding` (24 dp) as its horizontal gutter and bottom
+clearance, `layoutGap` between stacked blocks, and `inlineGap` between side-by-side buttons.
+Full-width list rows inside a sheet keep their own 16 dp inset. Dialogs keep Material 3's own
+padding and separate stacked text fields with `fieldGap`.
+
 ## Screen Patterns
 
 - **Top-level tabs:** use `TopLevelScreen` — flat header with no back arrow, `statusBarsPadding`,
-  content starts 16 dp below the header, and the optional `meta` summary sits directly under the
-  title. The root `Scaffold` supplies `MiniPlayer` and `BottomNavBar`.
+  content starts `layoutGap` below the header, and the optional `meta` summary sits directly under
+  the title. The root `Scaffold` supplies `MiniPlayer` and `BottomNavBar`.
 - **Sub-screens:** `ScreenHeader` with back arrow, then a scrollable column. Card- or control-based
-  screens use `SettingsScaffold` with its 16 dp side gutter; screens that are only full-width list
-  rows (About, Licenses) pass `horizontalPadding = 0.dp` so their rows match the top-level lists.
-  The bottom navigation remains visible.
-- **Lists:** rows are separated by 16 dp, sections by 24 dp, and the list ends with 32 dp of bottom
-  padding. The same rhythm applies to queue, history, inbox, feeds, and feed articles.
-- **Reader:** full-screen and outside the bottom navigation. It uses `background`, 24 dp side
-  padding, and its own overlay controls. The current paragraph has a `primary` 15–20% background;
-  the current word is drawn with a `primary` 40% highlight; links are `primary` and switch to
-  `onSurface` when they fall under the word highlight. Keep those alphas consistent when refining
-  the reader.
+  screens use `SettingsScaffold` with its `screenHorizontal` gutter; screens that are only full-width
+  list rows (About, Licenses) pass `horizontalPadding = 0.dp` so their rows match the top-level
+  lists. The bottom navigation remains visible.
+- **Lists:** rows are separated by `layoutGap`, sections by `sectionGap`, and the list ends with
+  `listBottom` of bottom padding. The same rhythm applies to queue, history, inbox, feeds, and feed
+  articles.
+- **Reader:** full-screen and outside the bottom navigation. It uses `background`,
+  `readerHorizontal` side padding, and its own overlay controls. The current paragraph has a
+  `primary` 15–20% background; the current word is drawn with a `primary` 40% highlight; links are
+  `primary` and switch to `onSurface` when they fall under the word highlight. Keep those alphas
+  consistent when refining the reader.
 - **Widget:** the Glance widget is dark-only. It uses `NarraWidget.DarkThemeColors` (the app's
-  `DarkColorScheme`), 12 dp corners, and the same background/surface pairing as the app. Widget
-  playback actions must use direct `Intent` signals to `PlaybackService`; see
-  [PLAYBACK_LIFECYCLE.md](PLAYBACK_LIFECYCLE.md) and
+  `DarkColorScheme`), 12 dp corners, and the same background/surface pairing as the app. Glance
+  cannot read `LocalNarraSpacing`, so the widget keeps its own dp values — stay on the 4 dp grid
+  when changing them. Widget playback actions must use direct `Intent` signals to
+  `PlaybackService`; see [PLAYBACK_LIFECYCLE.md](PLAYBACK_LIFECYCLE.md) and
   [samsung-media-session-fixes.md](samsung-media-session-fixes.md).
 
 ## Accessibility and Localization
 
+**English strings do not end in a period.** This applies to every value, not just short labels:
+titles, subtitles, descriptions, empty states, dialog text, toasts, accessibility labels, and
+`<plurals>` items. Question and exclamation marks are still fine where the sentence needs them.
+
+A string may hold more than one sentence ("File set. Tap to change"), but the final character is
+still not a period. The usual slip is adding a second sentence and leaving its period behind, which
+is still a trailing period even though it looks like sentence punctuation:
+
+```text
+Built-in chime. Tap to choose your own audio file.   rejected
+Built-in chime. Tap to choose your own audio file    accepted
+```
+
+Before finishing, run this and expect no output:
+
+```bash
+grep -nE '>[^<]*\.</(string|item)>' app/src/main/res/values/strings.xml
+```
+
 - Put every user-facing string in `strings.xml`; use `<plurals>` for counts. Keep layout literals
   in code, never display text.
-- English UI strings do not end in a period. Titles, subtitles, descriptions, empty states, and
-  dialog text all follow the same rule; question marks and exclamation marks are still fine where
-  the sentence needs them.
 - Decorative icons use `contentDescription = null`. Interactive icons describe the action and,
   where useful, the article title (for example "Play <title>").
 - Use `Icons.AutoMirrored.*` for directional icons (back, sort, open-in-new, playlist) and avoid
@@ -482,6 +639,12 @@ other.
 
 In-file `@Preview` functions render in Android Studio's layout editor. They are part of the source
 and must keep compiling.
+
+If a preview shows "Preview has Render Errors" (for example a `NoSuchMethodError` naming a
+Material3 API) while Gradle compiles the same file, rebuild the project (`./gradlew
+:app:assembleDebug` or *Build > Rebuild Project*) before touching the code — Studio renders from
+`app/build` with a cached dependency classpath. See
+[TESTING_GUIDE.md](TESTING_GUIDE.md#compose-preview-troubleshooting).
 
 Conventions:
 
@@ -645,12 +808,15 @@ Before opening a GUI pull request:
 - [ ] Read this document and reused the existing components before adding a new one.
 - [ ] Used `TopLevelScreen`, `SettingsScaffold`, `EmptyState`, `NarraListItem`, `NarraProgressBar`,
       and the settings rows instead of hand-rolling their layouts.
-- [ ] Used theme roles for color, the type scale for text, and the standard spacing and shapes.
+- [ ] Used theme roles for color, the type scale for text, and the `LocalNarraSpacing` tokens for
+      every gap, gutter, and inset instead of literal padding values.
 - [ ] Kept the standard screen structure (top-level header or `ScreenHeader`; flat surfaces) and the
-      16/24/32 list rhythm.
+      `layoutGap` / `sectionGap` / `listBottom` rhythm.
 - [ ] Added or updated a `@PreviewLightDark` with `NarraTheme(dynamicColor = false)`.
 - [ ] Checked the layout in light and dark themes, at large font scale, and with long titles.
 - [ ] Put new strings in `strings.xml`; added content descriptions and RTL-safe icons.
+- [ ] Reviewed new and changed strings: no trailing period, placeholders intact, and the `grep` in
+      [Accessibility and Localization](#accessibility-and-localization) prints nothing.
 - [ ] Added or updated a Paparazzi test for each meaningful visual state.
 - [ ] Recorded snapshots only after reviewing the image diff.
 - [ ] Ran `./gradlew spotlessApply`, `./gradlew spotlessCheck lintDebug`,

@@ -49,6 +49,58 @@ Testing TTS engines can be tricky as they often depend on system services or lar
 - **Avoid Flakiness**: Ensure tests are deterministic. Use `runTest` with a `StandardTestDispatcher` (or `UnconfinedTestDispatcher`) for coroutines, as `TestCoroutineDispatcher` is deprecated.
 - **Coverage**: Aim for high coverage in the `domain` and `data` layers.
 
+## Compose Preview Troubleshooting
+
+Compose previews are rendered by Android Studio from the app's compiled output in `app/build`, using
+the dependency classpath the IDE cached during its last sync/build. When that cache is older than
+the project's Compose toolchain, a preview can fail in a way that looks like a code defect.
+
+**Symptoms.** The preview pane shows "Preview has Render Errors" with one of:
+
+- `NoSuchMethodError` naming a Material3 function or constructor, for example
+  `PullToRefreshKt.PullToRefreshBox-gMrHQkA(...)` or
+  `SliderState.<init>(float, int, ClosedFloatingPointRange)`;
+- an `UNRESOLVED_IMPORT` for a Compose/Material3 symbol while `./gradlew compileDebugKotlin`
+  succeeds (for example `Unresolved reference 'ExposedDropdownMenu'`);
+- only some previews failing — the ones that never call the changed APIs still render.
+
+**Cause.** `app/build` was missing or stale (most often after *Build > Clean Project* without a
+following build), so Studio reused a cached classpath that predates the current Compose BOM. The
+compiled classes then call a Material3 1.5 API (what the project compiles against) while the preview
+runtime links against Material3 1.4, which does not have it. A clean/broken preview is therefore a
+tooling state problem, not evidence that the layout is wrong.
+
+**Fix, in order:**
+
+```bash
+# 1. Rebuild so app/build exists and matches the current dependency graph
+./gradlew :app:assembleDebug          # or Android Studio: Build > Rebuild Project
+```
+
+2. Refresh the preview (`Build & Refresh` in the preview pane).
+3. If it still fails, *File > Invalidate Caches / Restart*, then rebuild again.
+4. Confirm the code is fine with the authoritative check: `./gradlew verifyPaparazziDebug` renders
+   the same composables on the JVM and fails the build on real visual changes.
+
+Do not "fix" the code or downgrade Compose to satisfy the preview renderer. The project's
+compatibility-coupled toolchain is defined in `gradle/libs.versions.toml` (see
+[CONTRIBUTING.md](CONTRIBUTING.md#dependency-updates)); Paparazzi and CI, not the preview pane,
+decide whether a UI change is correct.
+
+### Rendering a preview from the command line
+
+With Android Studio open on this project, the Android CLI can render a preview and optionally dump
+its semantics tree, which is useful for checking a layout without leaving the terminal:
+
+```bash
+android studio render-compose-preview \
+  app/src/main/java/com/mienaiknife/narra/ui/screens/VoicesSettingsScreen.kt \
+  VoicesSettingsScreenPreview \
+  --output-image-file=/tmp/narra-voices.png
+```
+
+A "Render Errors" result from this command has the same cause and fix as above.
+
 ## CI/CD
 Every pull request runs the following checks via GitHub Actions (`.github/workflows/ci.yml`):
 - `spotlessCheck` and `lintDebug` — code style and Android Lint
