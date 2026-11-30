@@ -97,6 +97,7 @@ class FeedArticlesViewModel @Inject constructor(
         }
         FeedArticlesUiState(
             articles = sortedArticles,
+            isLoading = false,
             isRefreshing = data.isRefreshing,
             sortOption = data.sort,
             showPlayed = data.showPlayed,
@@ -107,7 +108,7 @@ class FeedArticlesViewModel @Inject constructor(
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
-        initialValue = FeedArticlesUiState(feedTitle = initialFeedTitle),
+        initialValue = FeedArticlesUiState(feedTitle = initialFeedTitle, isLoading = true),
     )
 
     fun setShowPlayed(show: Boolean) {

@@ -20,6 +20,7 @@ import com.mienaiknife.narra.data.models.SortOption
 
 data class FeedsUiState(
     val feeds: List<FeedEntity> = emptyList(),
+    val isLoading: Boolean = false,
     val isRefreshing: Boolean = false,
     val sortOption: SortOption = SortOption.TITLE_ASC,
 )

@@ -184,11 +184,38 @@ class ScreenshotTest {
     }
 
     @Test
+    fun inboxScreen_Loading() {
+        paparazzi.snapshot {
+            SnapshotSurface {
+                InboxScreenContent(
+                    articles = emptyList(),
+                    isLoading = true,
+                    onAddToQueue = {},
+                )
+            }
+        }
+    }
+
+    @Test
     fun historyScreen_Empty() {
         paparazzi.snapshot {
             SnapshotSurface {
                 HistoryScreenContent(
                     articles = emptyList(),
+                    onBackClick = {},
+                    onPlayPauseClick = {},
+                )
+            }
+        }
+    }
+
+    @Test
+    fun historyScreen_Loading() {
+        paparazzi.snapshot {
+            SnapshotSurface {
+                HistoryScreenContent(
+                    articles = emptyList(),
+                    isLoading = true,
                     onBackClick = {},
                     onPlayPauseClick = {},
                 )
@@ -236,6 +263,20 @@ class ScreenshotTest {
     }
 
     @Test
+    fun feedsScreen_Loading() {
+        paparazzi.snapshot {
+            SnapshotSurface {
+                FeedsScreenContent(
+                    onFeedClick = { _, _ -> },
+                    feeds = emptyList(),
+                    isLoading = true,
+                    onBackClick = {},
+                )
+            }
+        }
+    }
+
+    @Test
     fun feedsScreen_WithRefreshError() {
         paparazzi.snapshot {
             SnapshotSurface {
@@ -268,6 +309,24 @@ class ScreenshotTest {
                     uiState =
                     FeedArticlesUiState(
                         articles = SampleArticles.all.take(5),
+                        feedTitle = "The Verge",
+                    ),
+                    onBackClick = {},
+                    onAddToQueue = {},
+                    onDeleteArticle = {},
+                )
+            }
+        }
+    }
+
+    @Test
+    fun feedArticlesScreen_Loading() {
+        paparazzi.snapshot {
+            SnapshotSurface {
+                FeedArticlesScreenContent(
+                    uiState =
+                    FeedArticlesUiState(
+                        isLoading = true,
                         feedTitle = "The Verge",
                     ),
                     onBackClick = {},

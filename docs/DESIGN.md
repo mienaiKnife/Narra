@@ -505,6 +505,12 @@ corner radius. Every list empty state uses it; do not leave a bare centered `Tex
 state sits inside a pull-to-refresh container, pass it
 `Modifier.fillMaxSize().verticalScroll(rememberScrollState())` so the gesture still works.
 
+### `LoadingState`
+
+The shared loading state: a centered `CircularProgressIndicator` inside `statePadding`. Lists render
+it until their first emission arrives, so `EmptyState` never appears for data that has not loaded
+yet.
+
 ### `NarraProgressBar`
 
 The app's only linear progress bar: 5 dp tall, clipped to a 2 dp radius, `primary` over
@@ -550,8 +556,9 @@ resets the height cache when that content changes.
 
 - **Empty:** use `EmptyState` — centered 64 dp icon tinted `primary` at 50%, `headlineSmall` title,
   optional `bodyMedium` description in `onSurfaceVariant`, then an optional filled primary button.
-- **Loading:** a centered `CircularProgressIndicator`; long-running engine setup may also show a
-  full-width `LinearProgressIndicator` above the header (`SettingsScaffold` provides this).
+- **Loading:** `LoadingState` — a centered `CircularProgressIndicator`; long-running engine setup may
+  also show a full-width `LinearProgressIndicator` above the header (`SettingsScaffold` provides
+  this). Lists render it while their first emission is pending, before the empty state.
 - **Error:** `ErrorView` (`headlineSmall` title, the message, an outlined back action, and a filled
   8 dp retry action).
 - **Transient feedback:** snackbars at the bottom, or a toast for import confirmations. There is one
@@ -806,8 +813,8 @@ preview in the IDE.
 Before opening a GUI pull request:
 
 - [ ] Read this document and reused the existing components before adding a new one.
-- [ ] Used `TopLevelScreen`, `SettingsScaffold`, `EmptyState`, `NarraListItem`, `NarraProgressBar`,
-      and the settings rows instead of hand-rolling their layouts.
+- [ ] Used `TopLevelScreen`, `SettingsScaffold`, `EmptyState`, `LoadingState`, `NarraListItem`,
+      `NarraProgressBar`, and the settings rows instead of hand-rolling their layouts.
 - [ ] Used theme roles for color, the type scale for text, and the `LocalNarraSpacing` tokens for
       every gap, gutter, and inset instead of literal padding values.
 - [ ] Kept the standard screen structure (top-level header or `ScreenHeader`; flat surfaces) and the

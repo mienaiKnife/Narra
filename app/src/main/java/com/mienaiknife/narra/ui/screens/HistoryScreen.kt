@@ -52,6 +52,7 @@ import com.mienaiknife.narra.data.models.SampleArticles
 import com.mienaiknife.narra.domain.models.Article
 import com.mienaiknife.narra.ui.components.BottomNavBar
 import com.mienaiknife.narra.ui.components.EmptyState
+import com.mienaiknife.narra.ui.components.LoadingState
 import com.mienaiknife.narra.ui.components.NarraPullToRefreshBox
 import com.mienaiknife.narra.ui.components.NarraScrollbar
 import com.mienaiknife.narra.ui.components.OverflowMenu
@@ -83,6 +84,7 @@ fun HistoryScreen(
     HistoryScreenContent(
         articles = uiState.articles,
         isRefreshing = uiState.isRefreshing,
+        isLoading = uiState.isLoading,
         isPlaying = uiState.isPlaying,
         playbackSpeed = uiState.playbackSpeed,
         currentArticleId = uiState.currentArticle?.id,
@@ -100,6 +102,7 @@ fun HistoryScreen(
 fun HistoryScreenContent(
     articles: List<Article>,
     isRefreshing: Boolean = false,
+    isLoading: Boolean = false,
     isPlaying: Boolean = false,
     playbackSpeed: Float = 1.0f,
     currentArticleId: String? = null,
@@ -167,7 +170,9 @@ fun HistoryScreenContent(
             onRefresh = onRefresh,
             modifier = Modifier.weight(1f),
         ) {
-            if (articles.isEmpty()) {
+            if (isLoading) {
+                LoadingState()
+            } else if (articles.isEmpty()) {
                 EmptyState(
                     icon = Icons.Default.History,
                     title = stringResource(R.string.history_empty_message),

@@ -19,6 +19,7 @@ import com.mienaiknife.narra.domain.models.Article
 
 data class HistoryUiState(
     val articles: List<Article> = emptyList(),
+    val isLoading: Boolean = false,
     val isRefreshing: Boolean = false,
     val currentArticle: Article? = null,
     val isPlaying: Boolean = false,

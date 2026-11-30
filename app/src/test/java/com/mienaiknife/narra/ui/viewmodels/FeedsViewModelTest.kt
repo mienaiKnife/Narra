@@ -21,12 +21,16 @@ import com.mienaiknife.narra.domain.repository.ImportExportRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.mockito.kotlin.mock
@@ -78,5 +82,17 @@ class FeedsViewModelTest {
         advanceUntilIdle()
 
         verify(feedRepository).refreshFeeds()
+    }
+
+    @Test
+    fun `ui state is loading until the feed flow emits`() = runTest {
+        val states = mutableListOf<FeedsUiState>()
+        assertTrue(viewModel.uiState.value.isLoading)
+
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.uiState.collect { states += it } }
+        advanceUntilIdle()
+
+        assertFalse(states.last().isLoading)
+        assertTrue(states.last().feeds.isEmpty())
     }
 }

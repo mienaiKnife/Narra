@@ -82,6 +82,7 @@ import com.mienaiknife.narra.data.models.SortOption
 import com.mienaiknife.narra.ui.components.AdaptiveText
 import com.mienaiknife.narra.ui.components.BottomNavBar
 import com.mienaiknife.narra.ui.components.EmptyState
+import com.mienaiknife.narra.ui.components.LoadingState
 import com.mienaiknife.narra.ui.components.NarraPullToRefreshBox
 import com.mienaiknife.narra.ui.components.NarraScrollbar
 import com.mienaiknife.narra.ui.components.OverflowMenu
@@ -132,6 +133,7 @@ fun FeedsScreen(
         onFeedClick = onNavigateToFeed,
         feeds = uiState.feeds,
         isRefreshing = uiState.isRefreshing,
+        isLoading = uiState.isLoading,
         sortOption = uiState.sortOption,
         onBackClick = onBack,
         onDeleteFeed = { viewModel.deleteFeed(it) },
@@ -148,6 +150,7 @@ fun FeedsScreenContent(
     onFeedClick: (String, String) -> Unit,
     feeds: List<FeedEntity>,
     isRefreshing: Boolean = false,
+    isLoading: Boolean = false,
     sortOption: SortOption = SortOption.TITLE_ASC,
     onBackClick: () -> Unit,
     onDeleteFeed: (FeedEntity) -> Unit = {},
@@ -251,7 +254,9 @@ fun FeedsScreenContent(
             onRefresh = onRefresh,
             modifier = Modifier.weight(1f),
         ) {
-            if (feeds.isEmpty()) {
+            if (isLoading) {
+                LoadingState()
+            } else if (feeds.isEmpty()) {
                 EmptyState(
                     icon = Icons.Default.RssFeed,
                     title = stringResource(R.string.feeds_empty_message),

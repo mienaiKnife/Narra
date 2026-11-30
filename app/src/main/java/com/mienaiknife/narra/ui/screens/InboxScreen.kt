@@ -40,6 +40,7 @@ import com.mienaiknife.narra.data.models.SortOption
 import com.mienaiknife.narra.domain.models.Article
 import com.mienaiknife.narra.ui.components.BottomNavBar
 import com.mienaiknife.narra.ui.components.EmptyState
+import com.mienaiknife.narra.ui.components.LoadingState
 import com.mienaiknife.narra.ui.components.NarraPullToRefreshBox
 import com.mienaiknife.narra.ui.components.NarraScrollbar
 import com.mienaiknife.narra.ui.components.OverflowMenu
@@ -73,6 +74,7 @@ fun InboxScreen(
     InboxScreenContent(
         articles = uiState.articles,
         isRefreshing = uiState.isRefreshing,
+        isLoading = uiState.isLoading,
         sortOption = uiState.sortOption,
         showPlayed = uiState.showPlayed,
         playbackSpeed = uiState.playbackSpeed,
@@ -91,6 +93,7 @@ fun InboxScreen(
 fun InboxScreenContent(
     articles: List<Article>,
     isRefreshing: Boolean = false,
+    isLoading: Boolean = false,
     sortOption: SortOption = SortOption.DATE_DESC,
     showPlayed: Boolean = false,
     playbackSpeed: Float = 1.0f,
@@ -188,7 +191,9 @@ fun InboxScreenContent(
             onRefresh = onRefresh,
             modifier = Modifier.weight(1f),
         ) {
-            if (articles.isEmpty()) {
+            if (isLoading) {
+                LoadingState()
+            } else if (articles.isEmpty()) {
                 EmptyState(
                     icon = Icons.Default.Inbox,
                     title = stringResource(R.string.inbox_empty_message),

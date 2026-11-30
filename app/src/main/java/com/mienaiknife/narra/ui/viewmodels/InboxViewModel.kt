@@ -94,6 +94,7 @@ class InboxViewModel @Inject constructor(
         }
         InboxUiState(
             articles = sortedArticles,
+            isLoading = false,
             isRefreshing = data.isRefreshing,
             sortOption = data.sort,
             showPlayed = data.showPlayed,
@@ -105,7 +106,7 @@ class InboxViewModel @Inject constructor(
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
-        initialValue = InboxUiState(),
+        initialValue = InboxUiState(isLoading = true),
     )
 
     fun setShowPlayed(show: Boolean) {

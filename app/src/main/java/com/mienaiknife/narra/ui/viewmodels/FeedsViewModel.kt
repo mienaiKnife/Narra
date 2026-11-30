@@ -62,13 +62,14 @@ class FeedsViewModel @Inject constructor(
         }
         FeedsUiState(
             feeds = sortedFeeds,
+            isLoading = false,
             isRefreshing = isRefreshing,
             sortOption = sort,
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
-        initialValue = FeedsUiState(),
+        initialValue = FeedsUiState(isLoading = true),
     )
 
     fun setSortOption(option: SortOption) {

@@ -20,6 +20,7 @@ import com.mienaiknife.narra.domain.models.Article
 
 data class InboxUiState(
     val articles: List<Article> = emptyList(),
+    val isLoading: Boolean = false,
     val isRefreshing: Boolean = false,
     val sortOption: SortOption = SortOption.DATE_DESC,
     val showPlayed: Boolean = false,

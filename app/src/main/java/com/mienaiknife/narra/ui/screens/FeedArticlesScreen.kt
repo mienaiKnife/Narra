@@ -38,6 +38,7 @@ import com.mienaiknife.narra.data.models.SortOption
 import com.mienaiknife.narra.domain.models.Article
 import com.mienaiknife.narra.ui.components.BottomNavBar
 import com.mienaiknife.narra.ui.components.EmptyState
+import com.mienaiknife.narra.ui.components.LoadingState
 import com.mienaiknife.narra.ui.components.NarraPullToRefreshBox
 import com.mienaiknife.narra.ui.components.OverflowMenu
 import com.mienaiknife.narra.ui.components.QueueItem
@@ -189,7 +190,9 @@ fun FeedArticlesScreenContent(
             onRefresh = onRefresh,
             modifier = Modifier.weight(1f),
         ) {
-            if (uiState.articles.isEmpty()) {
+            if (uiState.isLoading) {
+                LoadingState()
+            } else if (uiState.articles.isEmpty()) {
                 EmptyState(
                     icon = Icons.Default.Article,
                     title = stringResource(R.string.feed_articles_empty_message),

@@ -72,6 +72,7 @@ class HistoryViewModel @Inject constructor(
 
         HistoryUiState(
             articles = articles,
+            isLoading = false,
             isRefreshing = isRefreshing,
             currentArticle = currentArticle,
             isPlaying = isPlaying,
@@ -81,7 +82,7 @@ class HistoryViewModel @Inject constructor(
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
-        initialValue = HistoryUiState(),
+        initialValue = HistoryUiState(isLoading = true),
     )
 
     fun onPlayPauseClick(article: Article) {
