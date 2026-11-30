@@ -91,14 +91,14 @@ class ModelRepositoryImpl @Inject constructor(
     }
 
     override suspend fun ensureDefaultModelsInitialized() = withContext(Dispatchers.IO) {
-        val isFirstRun = ttsModelDao.getModelCount() == 0
         TtsModelCatalog.defaultModels.forEach { model ->
-            if (isFirstRun) {
-                ttsModelDao.insertModel(TtsModelEntity.fromDomain(model))
+            val entity = TtsModelEntity.fromDomain(model)
+            if (ttsModelDao.getModelById(model.id) == null) {
+                // New catalog entries must reach installs that already have a database.
+                ttsModelDao.insertModel(entity)
             } else {
                 // Refresh catalog metadata without touching install state or the selected speaker.
-                // No-op when the row no longer exists, so startup never resurrects one.
-                ttsModelDao.updateCatalogMetadata(TtsModelEntity.fromDomain(model))
+                ttsModelDao.updateCatalogMetadata(entity)
             }
         }
     }

@@ -56,11 +56,15 @@ lexicon support.
 The UI renders the profile as one localized line in `ui/screens/VoiceMetadataLabels.kt`
 (`quality · accent · gender/voice count`, for example `Low quality · American English · Female`).
 Known accents get a dedicated string resource; other locales fall back to the locale's display name.
-Never add a free-text description to the catalog: it cannot be translated or validated.
+Never add a free-text description to the catalog: it cannot be translated or validated. Every model
+archive ships a `MODEL_CARD` with its dataset license; models are downloaded at runtime and never
+bundled, but check that card against the licensing rule in
+[CONTRIBUTING.md](CONTRIBUTING.md#licensing) before adding a voice.
 
 Metadata is refreshed from the shipped catalog on startup while installation state (`isDownloaded`,
-`progress`, `dataDir`, `lastError`) and the user's selected `speakerId` are preserved. A row that no
-longer exists is never re-inserted. The `description` column was dropped in database version 19; see
+`progress`, `dataDir`, `lastError`) and the user's selected `speakerId` are preserved. Catalog
+entries missing from the database are inserted on startup, so existing installs pick up voices
+added in a later release. The `description` column was dropped in database version 19; see
 [ARCHITECTURE.md#database-migrations](ARCHITECTURE.md#database-migrations).
 
 ## On-Device Voice Tuning
