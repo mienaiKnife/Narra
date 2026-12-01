@@ -58,6 +58,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.milliseconds
 
 @Singleton
@@ -90,6 +91,35 @@ class SherpaTtsEngine @Inject constructor(
      */
     @Volatile
     private var lexiconIndex: LexiconIndex? = null
+
+    /**
+     * Exact word timings from Sherpa-ONNX's forced aligner. Opened lazily once the language's
+     * alignment package has been downloaded; `null` while it is missing, loading, or unsupported,
+     * in which case [estimateWordBoundaries] provides the timings.
+     */
+    @Volatile
+    private var forcedAligner: SherpaForcedAligner? = null
+
+    /** Serializes forced-aligner use with the download that opens and the teardown that frees it. */
+    private val forcedAlignerLock = Any()
+
+    /** Background download/open of [forcedAligner]; cancelled when the language changes. */
+    private var forcedAlignerJob: Job? = null
+
+    /** Language [forcedAligner] belongs to, or the one currently being downloaded. */
+    @Volatile
+    private var forcedAlignerLanguage: String? = null
+
+    /**
+     * Wall-clock time before which a failed aligner download is not retried. Playback is the only
+     * trigger for the download, so without it an offline session would retry on every sentence.
+     */
+    @Volatile
+    private var forcedAlignerRetryAt: Long = 0L
+
+    /** Language of the loaded voice; the aligner is language-scoped like the lexicon. */
+    @Volatile
+    private var currentLanguage: String? = null
 
     private var audioTrack: AudioTrack? = null
     private var playbackSpeed = 1.0f
@@ -282,6 +312,8 @@ class SherpaTtsEngine @Inject constructor(
                 if (settings.modelId == null) {
                     Log.d("SherpaTtsEngine", "Engine skipped initialization: no model selected")
                     currentModelId = null
+                    currentLanguage = null
+                    releaseForcedAligner()
                     currentSpeakerCount = 1
                     currentPauseScale = renderKey.pauseScale
                     _state.value = TtsState.Idle
@@ -312,6 +344,14 @@ class SherpaTtsEngine @Inject constructor(
                             "Delete it and download it again.",
                     )
                     return@withContext
+                }
+
+                // The forced aligner is language-scoped, so a voice change within the same language
+                // keeps it. Anything else drops the native model and any download in flight; the
+                // new one is opened on first playback, after its package is downloaded.
+                currentLanguage = modelMetadata.language
+                if (forcedAlignerLanguage != modelMetadata.language) {
+                    releaseForcedAligner()
                 }
 
                 val lexiconPath = if (requiresLexicon(modelMetadata.type)) {
@@ -481,6 +521,82 @@ class SherpaTtsEngine @Inject constructor(
         )
     }
 
+    /**
+     * Asks the forced aligner for exact word timings for one synthesized sentence.
+     *
+     * Returns `null` while the language's alignment package is still being downloaded or cannot be
+     * opened (the download starts here, on the first sentence actually played, so browsing a voice
+     * list never fetches ~47 MB), and when the aligner cannot match this utterance. The caller then
+     * keeps the character-weight estimate.
+     */
+    private fun alignSentence(
+        samples: FloatArray,
+        sampleRate: Int,
+        text: String,
+    ): List<AlignedWord>? {
+        val language = currentLanguage ?: return null
+        if (synchronized(forcedAlignerLock) { forcedAligner } == null) {
+            requestForcedAligner(language)
+            return null
+        }
+        // The aligner may have been released between the check above and this call; `align` reports
+        // that as `null` rather than throwing, so playback keeps its estimate.
+        return synchronized(forcedAlignerLock) { forcedAligner?.align(samples, sampleRate, text) }
+    }
+
+    /** Starts the one-time download/open for [language] unless one already ran or is in flight. */
+    private fun requestForcedAligner(language: String) {
+        if (forcedAlignerLanguage == language) return
+        if (System.currentTimeMillis() < forcedAlignerRetryAt) return
+        // Claim the language first so a second sentence does not launch a parallel download.
+        forcedAlignerLanguage = language
+        forcedAlignerJob = scope.launch(Dispatchers.IO) {
+            val directory = try {
+                modelRepository.ensureForcedAlignerAvailable(language)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("SherpaTtsEngine", "Could not download the forced aligner for '$language'", e)
+                null
+            }
+
+            if (directory == null) {
+                // Unsupported language, or a failed download: allow a later attempt, but not one
+                // per sentence while offline.
+                forcedAlignerLanguage = null
+                forcedAlignerRetryAt = System.currentTimeMillis() + ALIGNER_RETRY_DELAY_MS
+                return@launch
+            }
+
+            val opened = SherpaForcedAligner.open(File(directory), language)
+            synchronized(forcedAlignerLock) {
+                if (opened != null && currentLanguage == language) {
+                    forcedAligner?.release()
+                    forcedAligner = opened
+                    Log.i("SherpaTtsEngine", "Forced aligner ready for '$language': $directory")
+                } else {
+                    opened?.release()
+                    if (opened == null) {
+                        forcedAlignerLanguage = null
+                        forcedAlignerRetryAt = System.currentTimeMillis() + ALIGNER_RETRY_DELAY_MS
+                    }
+                }
+            }
+        }
+    }
+
+    /** Stops any aligner download and frees the native model. */
+    private fun releaseForcedAligner() {
+        forcedAlignerJob?.cancel()
+        forcedAlignerJob = null
+        synchronized(forcedAlignerLock) {
+            forcedAligner?.release()
+            forcedAligner = null
+        }
+        forcedAlignerLanguage = null
+        forcedAlignerRetryAt = 0L
+    }
+
     private fun startLoops() {
         requestForwarderJob?.cancel()
         synthesisJob?.cancel()
@@ -546,9 +662,8 @@ class SherpaTtsEngine @Inject constructor(
 
                         // One `generate` call per sentence segment. Sherpa's frontend already runs
                         // sentence by sentence (`maxNumSentences = 1`), so this does not change the
-                        // audio, but it makes each segment's exact sample span known. Word
-                        // highlighting then only has to be estimated within a segment instead of
-                        // accumulating error across a whole paragraph.
+                        // audio, but it gives the forced aligner one exact audio span and transcript
+                        // per sentence instead of one long paragraph to align.
                         val chunks = mutableListOf<FloatArray>()
                         var sentenceFrames = 0
                         val callback = object : SherpaTtsCallback() {
@@ -572,21 +687,27 @@ class SherpaTtsEngine @Inject constructor(
                         if (!generated) break
 
                         val sentenceSamples = concatenate(chunks, sentenceFrames)
-                        val boundaries = estimateWordBoundaries(
-                            sentenceText,
-                            sentenceFrames,
-                            sentenceSamples,
-                        ).map { boundary ->
-                            boundary.copy(
-                                startChar = boundary.startChar + sentence.first,
-                                endChar = boundary.endChar + sentence.first,
-                                startSample = boundary.startSample + framesGenerated,
-                                endSample = boundary.endSample + framesGenerated,
-                            )
-                        }
+                        // Prefer exact timings from the forced aligner; the character-weight
+                        // estimate covers the first playback (while the package downloads) and any
+                        // utterance the aligner cannot match.
+                        val aligned = alignSentence(sentenceSamples, sampleRate, sentenceText)
+                        val alignedBoundaries = aligned
+                            ?.let { alignedWordBoundaries(sentenceText, it, sampleRate, sentenceFrames) }
+                            ?.takeIf { it.isNotEmpty() }
+                        val boundaries = (alignedBoundaries ?: estimateWordBoundaries(sentenceText, sentenceFrames, sentenceSamples))
+                            .map { boundary ->
+                                boundary.copy(
+                                    startChar = boundary.startChar + sentence.first,
+                                    endChar = boundary.endChar + sentence.first,
+                                    startSample = boundary.startSample + framesGenerated,
+                                    endSample = boundary.endSample + framesGenerated,
+                                )
+                            }
 
                         // Boundaries go first so playback has them before the audio is queued.
-                        val mapped = mapToSource(speech, boundaries)
+                        // Merging restores one highlight per displayed word when the speech text
+                        // split it (`ChatGPT` -> `c h a t g p t`, `multimodal` -> `multi modal`).
+                        val mapped = mergeAdjacentBoundaries(mapToSource(speech, boundaries))
                         if (mapped.isNotEmpty()) {
                             eventChannel.send(AudioStreamEvent.Boundaries(mapped))
                         }
@@ -1061,9 +1182,10 @@ class SherpaTtsEngine @Inject constructor(
         }
     }
 
-    // NOTE: As of Sherpa-ONNX v2.0.2, native word-level timestamps are supported in the C++ core
-    // but not exposed in the Kotlin/JVM bindings (GeneratedAudio only contains samples/sampleRate).
-    // Using this heuristic until the bindings expose timestamps.
+    // NOTE: The ONNX models still do not expose native word timestamps through `GeneratedAudio`
+    // (samples and sampleRate only, as of v2.0.2). Word highlighting therefore uses Sherpa's
+    // `ForcedAligner` on each synthesized sentence, with `estimateWordBoundaries` as the fallback
+    // while the aligner package is being downloaded or when an utterance cannot be aligned.
     override fun release() {
         currentSessionId.incrementAndGet()
         requestForwarderJob?.cancel()
@@ -1077,6 +1199,8 @@ class SherpaTtsEngine @Inject constructor(
             tts = null
             lexiconIndex = null
         }
+        currentLanguage = null
+        releaseForcedAligner()
 
         synchronized(this) {
             audioTrack?.release()
@@ -1114,6 +1238,86 @@ class SherpaTtsEngine @Inject constructor(
     companion object {
         private const val FRAME_COUNTER_MASK = 0xFFFFFFFFL
         private const val FRAME_COUNTER_WRAP = 0x1_0000_0000L
+
+        /**
+         * Sentences are matched to their audio by the forced aligner. Words are whitespace tokens
+         * of the synthesized sentence; a token made only of punctuation produces no interval, so
+         * both sides are filtered the same way.
+         */
+        private val SPOKEN_TOKEN = Regex("\\S+")
+
+        /**
+         * Converts aligner output into character-anchored playback boundaries, in samples relative
+         * to the start of the aligned audio (the caller adds the sentence's position in the stream,
+         * like it does for [estimateWordBoundaries]).
+         *
+         * The aligner reports one interval per whitespace token that contains at least one letter or
+         * digit, in transcript order; silences are reported as empty intervals and are dropped.
+         * Returns `null` when the two sides do not line up, which happens for a sentence the model
+         * could not align or a transcript it resolved differently, so the caller can keep the
+         * estimated timings instead of highlighting the wrong word.
+         */
+        internal fun alignedWordBoundaries(
+            text: String,
+            words: List<AlignedWord>,
+            sampleRate: Int,
+            totalFrames: Int,
+        ): List<WordBoundary>? {
+            if (words.isEmpty() || sampleRate <= 0 || totalFrames <= 0) return null
+
+            val tokens = spokenTokens(text)
+            if (tokens.size != words.size) return null
+
+            val boundaries = ArrayList<WordBoundary>(tokens.size)
+            var previousEnd = 0
+            words.forEachIndexed { index, word ->
+                val token = tokens[index]
+                val start = (word.startSeconds * sampleRate).roundToInt()
+                val end = (word.endSeconds * sampleRate).roundToInt()
+                // Clamping keeps the highlight monotonic and non-overlapping: an overlapping or
+                // malformed interval would otherwise make it flicker back onto the previous word.
+                val clampedStart = start.coerceIn(previousEnd, totalFrames)
+                val clampedEnd = end.coerceIn(clampedStart, totalFrames)
+                previousEnd = clampedEnd
+                boundaries.add(WordBoundary(token.first, token.last + 1, clampedStart, clampedEnd))
+            }
+            return boundaries.takeIf { it.isNotEmpty() }
+        }
+
+        /** Whitespace tokens the aligner can match: it ignores punctuation-only tokens. */
+        internal fun spokenTokens(text: String): List<IntRange> = SPOKEN_TOKEN.findAll(text)
+            .map { it.range }
+            .filter { range -> range.any { text[it].isLetterOrDigit() } }
+            .toList()
+
+        /**
+         * Merges boundaries whose displayed ranges touch or overlap. One displayed word can be
+         * spoken as several tokens — [SpeechTextPreparer] spells an unknown name
+         * (`ChatGPT` -> `c h a t g p t`) or splits a compound (`multimodal` -> `multi modal`) — and
+         * each token maps back into the same word, so they must become a single highlight.
+         */
+        internal fun mergeAdjacentBoundaries(boundaries: List<WordBoundary>): List<WordBoundary> {
+            if (boundaries.size < 2) return boundaries
+            val merged = ArrayList<WordBoundary>(boundaries.size)
+            for (boundary in boundaries) {
+                val previous = merged.lastOrNull()
+                if (previous != null && boundary.startChar <= previous.endChar) {
+                    merged[merged.lastIndex] = previous.copy(
+                        endChar = maxOf(previous.endChar, boundary.endChar),
+                        endSample = maxOf(previous.endSample, boundary.endSample),
+                    )
+                } else {
+                    merged.add(boundary)
+                }
+            }
+            return merged
+        }
+
+        /**
+         * How long a failed aligner download waits before playback tries it again. The package is
+         * ~47 MB, so a retry loop while offline would be worse than the estimate it replaces.
+         */
+        private const val ALIGNER_RETRY_DELAY_MS = 10 * 60 * 1000L
 
         /**
          * Files [createModelConfig] hands to Sherpa-ONNX, relative to the install directory.

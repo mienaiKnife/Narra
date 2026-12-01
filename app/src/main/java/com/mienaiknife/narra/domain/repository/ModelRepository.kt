@@ -65,6 +65,16 @@ interface ModelRepository {
     suspend fun ensureLexiconAvailable(language: String): String?
 
     /**
+     * Ensures the language-scoped forced-alignment model is stored locally, downloading it on
+     * first use, and returns its directory. The engine aligns each synthesized sentence against
+     * its transcript to time word highlighting exactly instead of estimating it from the text.
+     *
+     * Like [ensureLexiconAvailable], the package is shared by every model of the same language.
+     * Returns `null` when Narra has no aligner for [language]; callers keep the estimated timings.
+     */
+    suspend fun ensureForcedAlignerAvailable(language: String): String?
+
+    /**
      * Seeds the default models on first run, and on later runs refreshes their catalog metadata
      * (names, structured voice profiles, URLs) while preserving download state and the selected
      * speaker. Rows that are no longer present are not re-inserted.

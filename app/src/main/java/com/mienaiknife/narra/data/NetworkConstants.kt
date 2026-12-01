@@ -34,4 +34,10 @@ object NetworkConstants {
      */
     const val SHERPA_VOCODERS_BASE_URL =
         "https://github.com/k2-fsa/sherpa-onnx/releases/download/vocoder-models"
+
+    /**
+     * Forced-alignment acoustic models (`ForcedAligner`) used to time word highlighting exactly.
+     */
+    const val SHERPA_ALIGNER_MODELS_BASE_URL =
+        "https://github.com/k2-fsa/sherpa-onnx/releases/download/fa-models"
 }

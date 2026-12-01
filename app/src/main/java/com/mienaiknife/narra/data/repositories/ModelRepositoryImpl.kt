@@ -72,6 +72,7 @@ class ModelRepositoryImpl @Inject constructor(
 
     private val modelsDir = File(context.filesDir, "tts_models")
     private val lexiconsDir = File(modelsDir, "lexicons")
+    private val alignersDir = File(modelsDir, "forced_aligners")
 
     /**
      * Lexicons are shared between models, so a model download and an engine initialization can
@@ -79,6 +80,9 @@ class ModelRepositoryImpl @Inject constructor(
      * place.
      */
     private val lexiconMutex = Mutex()
+
+    /** Forced aligners are shared per language, so only one install may start at a time. */
+    private val alignerMutex = Mutex()
 
     private companion object {
         /** Same key separator as the lexicon format, used to build the override revision. */
@@ -102,6 +106,12 @@ class ModelRepositoryImpl @Inject constructor(
         const val ARCHIVE_EXPANSION_RATIO = 1.25f
 
         const val ARCHIVE_FILE_NAME = "archive.tar.bz2"
+
+        /**
+         * Suffix of a half-extracted aligner tree. It is renamed into place only after every file
+         * is written, so the engine never opens a partial model.
+         */
+        const val ALIGNER_STAGING_SUFFIX = ".staging"
 
         /**
          * The 2.x frontend reads lexicons instead of espeak-ng, so the bundled `espeak-ng-data`
@@ -409,6 +419,62 @@ class ModelRepositoryImpl @Inject constructor(
     override suspend fun ensureLexiconAvailable(language: String): String? = withContext(Dispatchers.IO) {
         ensureLexiconFile(language)
     }
+
+    /**
+     * Downloads a language's forced-alignment package into `tts_models/forced_aligners/<language>/`
+     * on first use.
+     *
+     * The archive carries one top-level directory (`english-mfa-v3.1.0/`); its contents are flattened
+     * into the target so the engine can hand the directory straight to `ForcedAlignerConfig`. It is
+     * extracted into a staging directory and renamed into place, so an interrupted extraction can
+     * never look like an installed aligner (a missing `final.alimdl` aborts the native process).
+     */
+    override suspend fun ensureForcedAlignerAvailable(language: String): String? = withContext(Dispatchers.IO) {
+        val directoryName = ForcedAlignerModels.directoryNameFor(language) ?: return@withContext null
+        val url = ForcedAlignerModels.urlFor(language) ?: return@withContext null
+
+        alignerMutex.withLock {
+            val target = File(alignersDir, directoryName)
+            if (isForcedAlignerInstalled(target)) return@withLock target.absolutePath
+
+            if (!alignersDir.exists() && !alignersDir.mkdirs()) {
+                throw IOException("Could not create aligner directory: ${alignersDir.absolutePath}")
+            }
+
+            val archive = File(alignersDir, "$directoryName.tar.bz2")
+            val staging = File(alignersDir, "$directoryName$ALIGNER_STAGING_SUFFIX")
+            // A cancelled extraction leaves a partial tree behind; always start from an empty stage.
+            if (staging.exists() && !staging.deleteRecursively()) {
+                throw IOException("Could not reset the aligner staging directory: ${staging.absolutePath}")
+            }
+
+            Log.i("ModelRepository", "Downloading forced aligner: $url")
+            // The archive's own expansion is well under the models' 1.25 ratio, so reuse it to
+            // reject a download that can never fit before writing any bytes.
+            downloadFile(url, archive, ARCHIVE_EXPANSION_RATIO)
+
+            try {
+                extractTarBz2(archive, staging)
+                if (target.exists() && !target.deleteRecursively()) {
+                    throw IOException("Could not replace forced aligner: ${target.absolutePath}")
+                }
+                val extracted = staging.listFiles()?.singleOrNull()?.takeIf { it.isDirectory } ?: staging
+                if (!extracted.renameTo(target)) {
+                    throw IOException("Could not move forced aligner into place: ${target.absolutePath}")
+                }
+            } finally {
+                // The archive is only needed for the extraction; keeping it would double the cost.
+                archive.delete()
+                if (staging.exists()) staging.deleteRecursively()
+            }
+
+            Log.i("ModelRepository", "Forced aligner ready: ${target.absolutePath}")
+            target.absolutePath
+        }
+    }
+
+    /** True when [directory] holds every file the native aligner opens. */
+    private fun isForcedAlignerInstalled(directory: File): Boolean = directory.isDirectory && ForcedAlignerModels.requiredFiles.all { File(directory, it).isFile }
 
     /**
      * Downloads the language-scoped lexicon into [lexiconsDir] on first use. The `.part` suffix lets

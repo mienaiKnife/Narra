@@ -75,6 +75,36 @@ class ModelRepositorySecurityTest {
     }
 
     @Test
+    fun `ensureForcedAlignerAvailable returns null for a language without an aligner`() = runBlocking {
+        assertNull(repository.ensureForcedAlignerAvailable("fr"))
+    }
+
+    @Test
+    fun `ensureForcedAlignerAvailable reuses an installed package without downloading`() = runBlocking {
+        val alignerDir = File(filesDir, "tts_models/forced_aligners/en")
+        alignerDir.mkdirs()
+        ForcedAlignerModels.requiredFiles.forEach { File(alignerDir, it).writeText("stub") }
+
+        // The mocked OkHttpClient would fail the test if the repository tried to download anything.
+        val path = requireNotNull(repository.ensureForcedAlignerAvailable("en-US"))
+
+        assertEquals(alignerDir.absolutePath, path)
+    }
+
+    @Test
+    fun `an incomplete aligner install is not reused`() = runBlocking {
+        val alignerDir = File(filesDir, "tts_models/forced_aligners/en")
+        alignerDir.mkdirs()
+        // A partial extraction must never be handed to the native aligner, which aborts on a
+        // missing final.alimdl.
+        File(alignerDir, "tree").writeText("stub")
+
+        // The download fails against the mocked client, so the call reports the language as
+        // unusable instead of returning the half-extracted directory.
+        assertNull(runCatching { repository.ensureForcedAlignerAvailable("en") }.getOrNull())
+    }
+
+    @Test
     fun `ensureLexiconAvailable reuses an already downloaded lexicon and merges the supplement`() = runBlocking {
         val lexicon = File(filesDir, "tts_models/lexicons/lexicon-en-us.txt")
         lexicon.parentFile?.mkdirs()

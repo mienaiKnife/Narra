@@ -58,12 +58,15 @@ changing the relevant area.
   audible. A model whose language has no sourced lexicon must fail loudly (`TtsState.Error`), never
   play silence. See [docs/TTS_ENGINES.md](docs/TTS_ENGINES.md#known-issue-dropped-out-of-vocabulary-words-sherpa-onnx-2x).
 - **Sherpa-ONNX word highlighting**: native timestamps exist in the C++ core (v1.13.4+) but are not
-  exposed in the Java/JNI bindings as of v2.0.2; `SherpaTtsEngine` uses a heuristic, anchored per
-  sentence because each sentence is synthesized in its own `generate` call. Do not refactor to
-  native timestamps until `GeneratedAudio` exposes them. The sanctioned alternative is the Kaldi
-  HMM/GMM `ForcedAligner` shipped in 2.x (audio + transcript → word intervals), which needs its own
-  downloaded model package and should be added deliberately. See
-  [docs/TTS_ENGINES.md](docs/TTS_ENGINES.md).
+  exposed in the Java/JNI bindings as of v2.0.2, so `SherpaTtsEngine` times words with the Kaldi
+  HMM/GMM `ForcedAligner` (audio + transcript → word intervals) on each per-sentence `generate`
+  output. Its model package (`english-mfa-v3.1.0`, CC BY 4.0) is a `ModelRepository`-managed runtime
+  download (`ensureForcedAlignerAvailable`, `files/tts_models/forced_aligners/<language>/`), never
+  bundled, and is attributed in the licenses screen. `estimateWordBoundaries` is only the fallback
+  while that package downloads, for a language without one, or when an utterance cannot be aligned —
+  keep it working. Do not reintroduce paragraph-wide heuristics, and do not construct a
+  `ForcedAligner` without first checking `ForcedAlignerModels.requiredFiles`: a missing model file
+  makes the native library call `abort()`. See [docs/TTS_ENGINES.md](docs/TTS_ENGINES.md).
 - **Licensing & secrets**: all dependencies must be Apache 2.0/MIT/LGPL-compatible (flag copyleft).
   Never commit API keys or secrets. This project will never require a first-party account or a
   project-operated server. See [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md),

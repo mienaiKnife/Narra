@@ -64,6 +64,7 @@ fun LicensesScreen(onBack: () -> Unit) {
         Library("Kotlin", "JetBrains", "Apache 2.0"),
         Library("Kotlin Coroutines", "JetBrains", "Apache 2.0"),
         Library("Media3", "Google", "Apache 2.0"),
+        Library("Montreal Forced Aligner English model", "Montreal Corpus Tools", "CC BY 4.0"),
         Library("Navigation Compose", "Google", "Apache 2.0"),
         Library("OkHttp", "Square", "Apache 2.0"),
         Library("ONNX Runtime", "Microsoft", "MIT"),
