@@ -16,6 +16,7 @@
 package com.mienaiknife.narra.ui.screens
 
 import android.widget.Toast
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -55,11 +56,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.tooling.preview.PreviewLightDark
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -70,7 +71,7 @@ import com.mienaiknife.narra.domain.TtsState
 import com.mienaiknife.narra.domain.models.CustomPronunciation
 import com.mienaiknife.narra.domain.pronunciation.PronunciationValidator
 import com.mienaiknife.narra.ui.components.BottomNavBar
-import com.mienaiknife.narra.ui.components.NarraListItem
+import com.mienaiknife.narra.ui.components.NarraContentRow
 import com.mienaiknife.narra.ui.components.NarraTextFieldShape
 import com.mienaiknife.narra.ui.components.SettingsScaffold
 import com.mienaiknife.narra.ui.components.SettingsSectionLabel
@@ -240,6 +241,13 @@ fun PronunciationsSettingsContent(
     }
 }
 
+/**
+ * One saved pronunciation.
+ *
+ * Uses [NarraContentRow] rather than a Material 3 `ListItem` because the word, ARPAbet, and IPA
+ * lines make a three-line row, which `ListItem` top-aligns, leaving the padding under the text
+ * larger than the padding above it. The content row centres the text block instead.
+ */
 @Composable
 private fun PronunciationListItem(
     entry: CustomPronunciation,
@@ -256,29 +264,10 @@ private fun PronunciationListItem(
             is PronunciationValidator.Result.Invalid -> null
         }
     }
-    NarraListItem(
-        title = entry.word,
-        onClick = onEdit,
-        supportingContent = {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(LocalNarraSpacing.current.itemVertical),
-            ) {
-                Text(
-                    text = entry.arpabet,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (ipa != null) {
-                    Text(
-                        text = stringResource(R.string.settings_pronunciations_ipa_preview, ipa),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        },
+    NarraContentRow(
+        modifier = Modifier.clickable(role = Role.Button, onClick = onEdit),
         trailingContent = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row {
                 IconButton(
                     onClick = onPreview,
                     enabled = previewEnabled,
@@ -330,7 +319,24 @@ private fun PronunciationListItem(
                 }
             }
         },
-    )
+    ) {
+        Text(
+            text = entry.word,
+            style = MaterialTheme.typography.bodyLarge,
+        )
+        Text(
+            text = entry.arpabet,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (ipa != null) {
+            Text(
+                text = stringResource(R.string.settings_pronunciations_ipa_preview, ipa),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
 }
 
 @Composable
