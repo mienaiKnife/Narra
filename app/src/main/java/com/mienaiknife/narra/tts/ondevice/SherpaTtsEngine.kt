@@ -297,6 +297,23 @@ class SherpaTtsEngine @Inject constructor(
                     return@withContext
                 }
 
+                // Sherpa-ONNX aborts the process (SIGABRT) when a configured model file is missing,
+                // which the try/catch below cannot intercept. Check first so a broken install
+                // reports an error the UI can show instead of killing the app.
+                val missingFiles = missingModelFiles(File(modelPath), modelMetadata.type)
+                if (missingFiles.isNotEmpty()) {
+                    Log.e(
+                        "SherpaTtsEngine",
+                        "Model ${settings.modelId} is missing required files: " +
+                            missingFiles.joinToString(),
+                    )
+                    _state.value = TtsState.Error(
+                        "This voice is missing files it needs (${missingFiles.joinToString()}). " +
+                            "Delete it and download it again.",
+                    )
+                    return@withContext
+                }
+
                 val lexiconPath = if (requiresLexicon(modelMetadata.type)) {
                     val path = modelRepository.ensureLexiconAvailable(modelMetadata.language) ?: run {
                         Log.e(
@@ -1097,6 +1114,42 @@ class SherpaTtsEngine @Inject constructor(
     companion object {
         private const val FRAME_COUNTER_MASK = 0xFFFFFFFFL
         private const val FRAME_COUNTER_WRAP = 0x1_0000_0000L
+
+        /**
+         * Files [createModelConfig] hands to Sherpa-ONNX, relative to the install directory.
+         *
+         * The native library logs a warning and calls `abort()` when one of them is missing, so
+         * [initializeEngine] checks this list before constructing [OfflineTts]. Keep it aligned
+         * with the paths built in `createModelConfig`.
+         */
+        internal fun requiredModelFiles(type: TtsModelType): List<String> = when (type) {
+            TtsModelType.VITS -> listOf("model.onnx", "tokens.txt")
+            TtsModelType.MATCHA -> listOf("model.onnx", "vocoder.onnx", "tokens.txt")
+            TtsModelType.KOKORO -> listOf("model.onnx", "voices.bin", "tokens.txt")
+            TtsModelType.ZIPVOICE -> listOf("encoder.onnx", "decoder.onnx", "tokens.txt")
+            TtsModelType.KITTEN -> listOf("model.onnx", "voices.bin", "tokens.txt")
+            TtsModelType.POCKET -> listOf(
+                "lm_flow.onnx",
+                "lm_main.onnx",
+                "encoder.onnx",
+                "decoder.onnx",
+                "text_conditioner.onnx",
+                "vocab.json",
+                "token_scores.json",
+            )
+            TtsModelType.SUPERTONIC -> listOf(
+                "duration_predictor.onnx",
+                "text_encoder.onnx",
+                "vector_estimator.onnx",
+                "vocoder.onnx",
+                "tts.json",
+                "unicode_indexer.onnx",
+                "voice_style.bin",
+            )
+        }
+
+        /** Required files that [modelDir] does not contain. */
+        internal fun missingModelFiles(modelDir: File, type: TtsModelType): List<String> = requiredModelFiles(type).filterNot { File(modelDir, it).isFile }
 
         /**
          * Requests the synthesis loop may hold. Together with [SYNTHESIZED_QUEUE_CAPACITY] this caps

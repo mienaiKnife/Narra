@@ -187,6 +187,12 @@ internal object TtsModelCatalog {
                 ),
                 type = TtsModelType.MATCHA,
                 modelUrl = "${NetworkConstants.SHERPA_MODELS_BASE_URL}/matcha-icefall-en_US-ljspeech.tar.bz2",
+                // The archive ships only the acoustic model and tokens; Matcha needs a separate
+                // vocoder, which `SherpaTtsEngine` opens as `vocoder.onnx`.
+                extraUrls = mapOf(
+                    "vocoder.onnx" to
+                        "${NetworkConstants.SHERPA_VOCODERS_BASE_URL}/vocos-22khz-univ.onnx",
+                ),
                 sizeBytes = 76_764_067,
             ),
         )

@@ -28,4 +28,10 @@ object NetworkConstants {
 
     const val SHERPA_MODELS_BASE_URL =
         "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models"
+
+    /**
+     * Standalone vocoders for model types whose TTS archive does not carry one (Matcha).
+     */
+    const val SHERPA_VOCODERS_BASE_URL =
+        "https://github.com/k2-fsa/sherpa-onnx/releases/download/vocoder-models"
 }

@@ -15,6 +15,7 @@
  */
 package com.mienaiknife.narra.data.models
 
+import com.mienaiknife.narra.domain.models.TtsModelType
 import com.mienaiknife.narra.domain.models.VoiceGender
 import com.mienaiknife.narra.domain.models.VoiceQuality
 import org.junit.Assert.assertEquals
@@ -53,5 +54,14 @@ class TtsModelCatalogTest {
         TtsModelCatalog.defaultModels.forEach { model ->
             assertTrue("${model.id} must declare the size of its download", model.sizeBytes > 0)
         }
+    }
+
+    @Test
+    fun `matcha downloads the vocoder the engine opens`() {
+        val matcha = TtsModelCatalog.defaultModels.single { it.type == TtsModelType.MATCHA }
+
+        // The Matcha archive carries only the acoustic model and tokens. Without this extra file
+        // Sherpa-ONNX aborts the process while initializing the voice.
+        assertTrue(matcha.extraUrls["vocoder.onnx"].orEmpty().isNotBlank())
     }
 }
