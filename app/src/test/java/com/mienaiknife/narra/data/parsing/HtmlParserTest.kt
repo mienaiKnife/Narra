@@ -71,8 +71,29 @@ class HtmlParserTest {
         val html = "<blockquote>Quote text</blockquote>"
         val result = HtmlParser.parse(html)
         assertEquals(1, result.size)
-        assertTrue(result[0] is ContentBlock.BlockQuote || result[0] is ContentBlock.Paragraph)
+        assertTrue(result[0] is ContentBlock.BlockQuote)
         assertEquals("Quote text", result[0].text.text)
+    }
+
+    @Test
+    fun `parse blockquote wrapping a paragraph recurses into that paragraph`() {
+        // A quote that wraps real blocks is unwrapped so the nested block keeps its inline markup;
+        // only a quote that holds text and inline tags alone becomes a ContentBlock.BlockQuote.
+        val html = "<blockquote><p>Nested <em>quote</em> text</p></blockquote>"
+        val result = HtmlParser.parse(html)
+        assertEquals(1, result.size)
+        assertTrue(result[0] is ContentBlock.Paragraph)
+        assertEquals("Nested quote text", result[0].text.text)
+        assertTrue(result[0].text.spans.any { it.style == RichTextSpanStyle.ITALIC })
+    }
+
+    @Test
+    fun `parse paragraph with only inline children stays a paragraph`() {
+        val html = "<p>Plain <strong>bold</strong> and <a href=\"https://example.com\">linked</a> text</p>"
+        val result = HtmlParser.parse(html)
+        assertEquals(1, result.size)
+        assertTrue(result[0] is ContentBlock.Paragraph)
+        assertEquals("Plain bold and linked text", result[0].text.text)
     }
 
     @Test
@@ -227,6 +248,45 @@ class HtmlParserTest {
         assertEquals(2, result.size)
         assertEquals("• Item A", result[0].text.text)
         assertEquals("• Item B", result[1].text.text)
+    }
+
+    @Test
+    fun `whitespace before a nested block does not flush the marker`() {
+        // Pretty-printed HTML puts a newline and indentation between `<li>` and its `<p>`. That
+        // whitespace text node used to consume the marker, producing a stray "•" (or a spoken
+        // "one.") line plus the item text without its marker.
+        val html = """
+            <ul>
+              <li>
+                <p>Item A</p>
+              </li>
+              <li>
+                <p>Item B</p>
+              </li>
+            </ul>
+            <ol>
+              <li>
+                <p>Item C</p>
+              </li>
+            </ol>
+        """.trimIndent()
+        val result = HtmlParser.parse(html)
+        result.forEachIndexed { i, b -> println("Block $i: '${b.text.text}'") }
+        assertEquals(3, result.size)
+        assertEquals("• Item A", result[0].text.text)
+        assertEquals("• Item B", result[1].text.text)
+        assertEquals("1. Item C", result[2].text.text)
+    }
+
+    @Test
+    fun `list marker keeps the inline styling of the item`() {
+        val html = "<ul>\n  <li>\n    <p><strong>Bold item</strong></p>\n  </li>\n</ul>"
+        val result = HtmlParser.parse(html)
+        assertEquals(1, result.size)
+        val text = result[0].text
+        assertEquals("• Bold item", text.text)
+        // The marker is two characters, so "Bold item" starts at index 2 and keeps its bold span.
+        assertTrue(text.spans.any { it.style == RichTextSpanStyle.BOLD && it.start == 2 && it.end == 11 })
     }
 
     @Test
