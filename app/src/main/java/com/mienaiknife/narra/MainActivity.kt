@@ -77,7 +77,6 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        themeViewModel.initialize(this)
         enableEdgeToEdge()
 
         // Applying a staged backup reads the staged file and rewrites the database in a transaction,

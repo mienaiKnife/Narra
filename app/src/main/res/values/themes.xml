@@ -15,7 +15,13 @@
   limitations under the License.
   -->
 <resources>
-    <style name="Theme.Narra" parent="Theme.Material3.DayNight.NoActionBar" />
+    <!--
+      Platform theme, not Theme.Material3.*: every screen is Compose (Material3 Compose supplies its own
+      theming) and the app has no AppCompatActivity or Material Views, so the com.google.android.material
+      dependency is not needed. The values-night variant mirrors this with the platform dark theme, which
+      keeps the old DayNight behaviour without that library.
+    -->
+    <style name="Theme.Narra" parent="android:Theme.Material.Light.NoActionBar" />
 
     <style name="Theme.App.Starting" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">#EDEDED</item>
