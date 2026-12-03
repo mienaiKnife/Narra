@@ -88,7 +88,7 @@ import coil3.compose.AsyncImage
 import com.mienaiknife.narra.R
 import com.mienaiknife.narra.domain.models.Article
 import com.mienaiknife.narra.domain.models.ContentBlock
-import com.mienaiknife.narra.domain.models.highlightWordRanges
+import com.mienaiknife.narra.domain.models.isHighlightWordSeparator
 import com.mienaiknife.narra.ui.theme.LocalNarraSpacing
 import com.mienaiknife.narra.ui.utils.toAnnotatedString
 import com.mienaiknife.narra.ui.viewmodels.ReaderUiState
@@ -257,7 +257,13 @@ fun ReaderContentList(
             end = spacing.readerHorizontal,
         ),
     ) {
-        itemsIndexed(blocks) { index, block ->
+        // Blocks are only replaced wholesale when the article changes, so their position is a stable
+        // key; the block type is the content type so Compose can reuse an item across type changes.
+        itemsIndexed(
+            items = blocks,
+            key = { index, _ -> index },
+            contentType = { _, block -> block::class },
+        ) { index, block ->
             val isHeading = block is ContentBlock.Heading
             val isCurrentParagraph = index == uiState.currentParagraphIndex
 
@@ -265,32 +271,43 @@ fun ReaderContentList(
                 Spacer(modifier = Modifier.height(((32 + 16 * (lineSpacing - 1)) * lineSpacing).dp))
             }
 
-            val baseAnnotatedString = block.text.toAnnotatedString()
             val colorScheme = MaterialTheme.colorScheme
+            // Only the paragraph being spoken follows the word; every other visible item receives
+            // null, so the per-word state change cannot invalidate its remembered text.
+            val activeWordRange = if (isCurrentParagraph) uiState.currentWordRange else null
 
-            val currentWordRange = uiState.currentWordRange
-            val annotatedString = remember(baseAnnotatedString, colorScheme, isCurrentParagraph, currentWordRange) {
+            // RichText -> AnnotatedString and the link colour do not depend on the spoken word, so
+            // they are remembered on the content and the palette instead of being rebuilt per tick.
+            val baseAnnotatedString = remember(block.text, colorScheme.primary) {
+                val plainText = block.text.toAnnotatedString()
                 buildAnnotatedString {
-                    append(baseAnnotatedString)
-                    val links = baseAnnotatedString.getStringAnnotations("link", 0, baseAnnotatedString.length)
-                    links.forEach { annotation ->
-                        addStyle(SpanStyle(color = colorScheme.primary), annotation.start, annotation.end)
-                    }
-
-                    // Change highlighted link text to onSurface for better contrast with the highlight background
-                    if (isCurrentParagraph && currentWordRange != null) {
-                        links.forEach { link ->
-                            val intersectStart = maxOf(link.start, currentWordRange.first)
-                            val intersectEnd = minOf(link.end, currentWordRange.last + 1)
-                            if (intersectStart < intersectEnd) {
-                                addStyle(SpanStyle(color = colorScheme.onSurface), intersectStart, intersectEnd)
-                            }
+                    append(plainText)
+                    plainText
+                        .getStringAnnotations("link", 0, plainText.length)
+                        .forEach { link ->
+                            addStyle(SpanStyle(color = colorScheme.primary), link.start, link.end)
                         }
-                    }
+                }
+            }
 
-                    val words = baseAnnotatedString.text.highlightWordRanges()
-                    words.forEach { range ->
-                        addStringAnnotation("word", "$index|${range.first}|${range.last + 1}", range.first, range.last + 1)
+            // Links under the word highlight switch to onSurface for contrast with the highlight
+            // background. Only the current paragraph's range is part of the key, so the other
+            // paragraphs keep the same instance across word changes.
+            val annotatedString = remember(baseAnnotatedString, activeWordRange, colorScheme.onSurface) {
+                if (activeWordRange == null) {
+                    baseAnnotatedString
+                } else {
+                    buildAnnotatedString {
+                        append(baseAnnotatedString)
+                        baseAnnotatedString
+                            .getStringAnnotations("link", 0, baseAnnotatedString.length)
+                            .forEach { link ->
+                                val intersectStart = maxOf(link.start, activeWordRange.first)
+                                val intersectEnd = minOf(link.end, activeWordRange.last + 1)
+                                if (intersectStart < intersectEnd) {
+                                    addStyle(SpanStyle(color = colorScheme.onSurface), intersectStart, intersectEnd)
+                                }
+                            }
                     }
                 }
             }
@@ -373,8 +390,9 @@ fun ReaderContentList(
                     BlockQuoteItem(
                         annotatedString = annotatedString,
                         baseStyle = baseStyle,
+                        paragraphIndex = index,
                         isCurrentParagraph = isCurrentParagraph,
-                        currentWordRange = uiState.currentWordRange,
+                        currentWordRange = activeWordRange,
                         modifier = paragraphSemantics,
                         onSeekToWord = { pIdx, range ->
                             onSeekToWord(pIdx, range)
@@ -391,8 +409,9 @@ fun ReaderContentList(
                     ParagraphItem(
                         annotatedString = annotatedString,
                         baseStyle = baseStyle,
+                        paragraphIndex = index,
                         isCurrentParagraph = isCurrentParagraph,
-                        currentWordRange = uiState.currentWordRange,
+                        currentWordRange = activeWordRange,
                         modifier = paragraphSemantics,
                         onSeekToWord = { pIdx, range ->
                             onSeekToWord(pIdx, range)
@@ -464,8 +483,9 @@ fun TableItem(
                                 .padding(8.dp),
                         ) {
                             if (cell != null) {
+                                val cellText = remember(cell.text) { cell.text.toAnnotatedString() }
                                 Text(
-                                    text = cell.text.toAnnotatedString(),
+                                    text = cellText,
                                     style = if (cell.isHeader) baseStyle.copy(fontWeight = FontWeight.Bold) else baseStyle,
                                 )
                             }
@@ -482,6 +502,7 @@ fun TableItem(
 fun BlockQuoteItem(
     annotatedString: AnnotatedString,
     baseStyle: TextStyle,
+    paragraphIndex: Int,
     isCurrentParagraph: Boolean,
     currentWordRange: IntRange?,
     modifier: Modifier = Modifier,
@@ -489,8 +510,6 @@ fun BlockQuoteItem(
     onMeasureWordY: (Float) -> Unit,
     verticalPaddingPx: Float,
 ) {
-    val haptic = LocalHapticFeedback.current
-    val uriHandler = LocalUriHandler.current
     val accentColor = MaterialTheme.colorScheme.primary
 
     Row(
@@ -508,65 +527,18 @@ fun BlockQuoteItem(
             }
             .padding(start = 20.dp),
     ) {
-        var layoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
-        var contextMenuLink by remember { mutableStateOf<String?>(null) }
-        var contextMenuOffset by remember { mutableStateOf(DpOffset.Zero) }
-
-        Box(modifier = Modifier.weight(1f)) {
-            Text(
-                text = annotatedString,
-                style = baseStyle,
-                onTextLayout = { lr ->
-                    layoutResult = lr
-                    if (isCurrentParagraph && currentWordRange != null) {
-                        if (currentWordRange.first in 0 until lr.layoutInput.text.length) {
-                            val boundingBox = lr.getBoundingBox(currentWordRange.first)
-                            onMeasureWordY(boundingBox.center.y + verticalPaddingPx)
-                        }
-                    }
-                },
-                modifier = Modifier
-                    .wordHighlight(
-                        isCurrentParagraph = isCurrentParagraph,
-                        currentWordRange = currentWordRange,
-                        layoutResult = layoutResult,
-                        highlightColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
-                        fontSizePx = with(LocalDensity.current) { baseStyle.fontSize.toPx() },
-                    )
-                    .pointerInput(annotatedString) {
-                        detectTapGestures(
-                            onTap = { pos ->
-                                layoutResult?.getOffsetForPosition(pos)?.let { offset ->
-                                    annotatedString.getStringAnnotations("word", offset, offset).firstOrNull()?.let { annotation ->
-                                        val parts = annotation.item.split("|")
-                                        onSeekToWord(parts[0].toInt(), parts[1].toInt() until parts[2].toInt())
-                                    }
-                                }
-                            },
-                            onLongPress = { pos ->
-                                layoutResult?.getOffsetForPosition(pos)?.let { offset ->
-                                    annotatedString.getStringAnnotations("link", offset, offset).firstOrNull()?.let { annotation ->
-                                        contextMenuLink = annotation.item
-                                        contextMenuOffset = DpOffset(pos.x.toDp(), pos.y.toDp())
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    }
-                                }
-                            },
-                        )
-                    },
-            )
-
-            DropdownMenu(expanded = contextMenuLink != null, onDismissRequest = { contextMenuLink = null }, offset = contextMenuOffset) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.reader_open_link)) },
-                    onClick = {
-                        contextMenuLink?.let { uriHandler.openUri(it) }
-                        contextMenuLink = null
-                    },
-                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null) },
-                )
-            }
-        }
+        HighlightableParagraphText(
+            annotatedString = annotatedString,
+            baseStyle = baseStyle,
+            paragraphIndex = paragraphIndex,
+            isCurrentParagraph = isCurrentParagraph,
+            activeWordRange = currentWordRange,
+            onSeekToWord = onSeekToWord,
+            // The quote's vertical padding sits above the text inside the row, so the measured
+            // word position has to include it to stay aligned with the container.
+            onMeasureWordY = { y -> onMeasureWordY(y + verticalPaddingPx) },
+            modifier = Modifier.weight(1f),
+        )
     }
 }
 
@@ -574,11 +546,45 @@ fun BlockQuoteItem(
 fun ParagraphItem(
     annotatedString: AnnotatedString,
     baseStyle: TextStyle,
+    paragraphIndex: Int,
     isCurrentParagraph: Boolean,
     currentWordRange: IntRange?,
     modifier: Modifier = Modifier,
     onSeekToWord: (Int, IntRange) -> Unit,
     onMeasureWordY: (Float) -> Unit,
+) {
+    HighlightableParagraphText(
+        annotatedString = annotatedString,
+        baseStyle = baseStyle,
+        paragraphIndex = paragraphIndex,
+        isCurrentParagraph = isCurrentParagraph,
+        activeWordRange = currentWordRange,
+        onSeekToWord = onSeekToWord,
+        onMeasureWordY = onMeasureWordY,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.small)
+            .then(modifier)
+            .then(if (isCurrentParagraph) Modifier.background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)) else Modifier)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+    )
+}
+
+/**
+ * The body shared by [ParagraphItem] and [BlockQuoteItem]: the styled text with its word
+ * highlight, tap-to-seek, long-press-a-link and the link dropdown. The visual container - plain
+ * block or accent bar - belongs to the caller and arrives through [modifier].
+ */
+@Composable
+private fun HighlightableParagraphText(
+    annotatedString: AnnotatedString,
+    baseStyle: TextStyle,
+    paragraphIndex: Int,
+    isCurrentParagraph: Boolean,
+    activeWordRange: IntRange?,
+    onSeekToWord: (Int, IntRange) -> Unit,
+    onMeasureWordY: (Float) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val haptic = LocalHapticFeedback.current
     val uriHandler = LocalUriHandler.current
@@ -587,46 +593,40 @@ fun ParagraphItem(
     var contextMenuLink by remember { mutableStateOf<String?>(null) }
     var contextMenuOffset by remember { mutableStateOf(DpOffset.Zero) }
 
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(MaterialTheme.shapes.small)
-            .then(modifier)
-            .then(if (isCurrentParagraph) Modifier.background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)) else Modifier)
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-    ) {
+    // The gesture detector is installed once per paragraph and reads the current string, layout and
+    // callback through state, so it does not restart every time the highlighted word changes.
+    val currentAnnotatedString by rememberUpdatedState(annotatedString)
+    val currentLayoutResult by rememberUpdatedState(layoutResult)
+    val currentOnSeekToWord by rememberUpdatedState(onSeekToWord)
+
+    Box(modifier = modifier) {
         Text(
             text = annotatedString,
             style = baseStyle,
-            onTextLayout = { lr ->
-                layoutResult = lr
-                if (isCurrentParagraph && currentWordRange != null) {
-                    if (currentWordRange.first in 0 until lr.layoutInput.text.length) {
-                        onMeasureWordY(lr.getBoundingBox(currentWordRange.first).center.y)
-                    }
-                }
-            },
+            onTextLayout = { lr -> layoutResult = lr },
             modifier = Modifier
                 .wordHighlight(
                     isCurrentParagraph = isCurrentParagraph,
-                    currentWordRange = currentWordRange,
+                    currentWordRange = activeWordRange,
                     layoutResult = layoutResult,
                     highlightColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
                     fontSizePx = with(LocalDensity.current) { baseStyle.fontSize.toPx() },
                 )
-                .pointerInput(annotatedString) {
+                .pointerInput(Unit) {
                     detectTapGestures(
                         onTap = { pos ->
-                            layoutResult?.getOffsetForPosition(pos)?.let { offset ->
-                                annotatedString.getStringAnnotations("word", offset, offset).firstOrNull()?.let { annotation ->
-                                    val parts = annotation.item.split("|")
-                                    onSeekToWord(parts[0].toInt(), parts[1].toInt() until parts[2].toInt())
+                            val layout = currentLayoutResult
+                            if (layout != null) {
+                                val offset = layout.getOffsetForPosition(pos)
+                                val wordRange = currentAnnotatedString.text.wordRangeAt(offset)
+                                if (wordRange != null) {
+                                    currentOnSeekToWord(paragraphIndex, wordRange)
                                 }
                             }
                         },
                         onLongPress = { pos ->
-                            layoutResult?.getOffsetForPosition(pos)?.let { offset ->
-                                annotatedString.getStringAnnotations("link", offset, offset).firstOrNull()?.let { annotation ->
+                            currentLayoutResult?.getOffsetForPosition(pos)?.let { offset ->
+                                currentAnnotatedString.getStringAnnotations("link", offset, offset).firstOrNull()?.let { annotation ->
                                     contextMenuLink = annotation.item
                                     contextMenuOffset = DpOffset(pos.x.toDp(), pos.y.toDp())
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -648,6 +648,37 @@ fun ParagraphItem(
             )
         }
     }
+
+    // The highlight is drawn on top of the existing layout, so a new word does not re-run layout and
+    // would never reach onTextLayout. Measure the current word's position here, whenever the word or
+    // the layout changes, so the reader can keep centring it while it is spoken.
+    LaunchedEffect(layoutResult, activeWordRange, isCurrentParagraph) {
+        val layout = layoutResult ?: return@LaunchedEffect
+        val wordRange = activeWordRange
+        if (!isCurrentParagraph || wordRange == null) return@LaunchedEffect
+        // The layout can still describe the previous text for a frame after an article change.
+        if (layout.layoutInput.text.length != annotatedString.length) return@LaunchedEffect
+        if (wordRange.first in 0 until layout.layoutInput.text.length) {
+            onMeasureWordY(layout.getBoundingBox(wordRange.first).center.y)
+        }
+    }
+}
+
+/**
+ * The whole word that contains [offset], or null when the offset is not inside one.
+ *
+ * Uses [isHighlightWordSeparator], the same notion of a separator the highlighter and the seek
+ * snapping use, so a tap selects exactly the word the highlight draws. Taps that land on a
+ * separator or past the text seek nothing, matching the previous per-word annotation lookup.
+ */
+private fun String.wordRangeAt(offset: Int): IntRange? {
+    if (offset !in indices) return null
+    if (this[offset].isHighlightWordSeparator()) return null
+    var start = offset
+    while (start > 0 && !this[start - 1].isHighlightWordSeparator()) start--
+    var end = offset + 1
+    while (end < length && !this[end].isHighlightWordSeparator()) end++
+    return start until end
 }
 
 @Composable

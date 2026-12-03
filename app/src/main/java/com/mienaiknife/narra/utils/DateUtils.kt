@@ -15,19 +15,37 @@
  */
 package com.mienaiknife.narra.utils
 
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
+import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 object DateUtils {
-    private fun getOutputWithYear() = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
+    /**
+     * Formatters are immutable and thread-safe, but the localized ones follow the default locale,
+     * which can change while the process is alive (the user picks a language in settings). They are
+     * therefore built once per locale instead of on every call: a queue row used to construct a
+     * formatter each time it asked for its publication date.
+     */
+    private val localizedFormatters = ConcurrentHashMap<String, DateTimeFormatter>()
 
-    private fun getOutputWithoutYear() = DateTimeFormatter.ofPattern("MMM d", Locale.getDefault())
+    private fun localizedFormatter(key: String, factory: (Locale) -> DateTimeFormatter): DateTimeFormatter {
+        val locale = Locale.getDefault()
+        return localizedFormatters.getOrPut("$key|${locale.toLanguageTag()}") { factory(locale) }
+    }
+
+    private fun getOutputWithYear(): DateTimeFormatter = localizedFormatter("MEDIUM") { locale ->
+        DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale)
+    }
+
+    private fun getOutputWithoutYear(): DateTimeFormatter = localizedFormatter("MMM d") { locale -> DateTimeFormatter.ofPattern("MMM d", locale) }
 
     private val inputFormatters =
         listOf(
@@ -47,15 +65,15 @@ object DateUtils {
     private val htmlTagRegex = Regex("<[^>]*>")
     private val whitespaceRegex = Regex("\\s+")
 
-    private fun getDateTimeFormatter() = DateTimeFormatter.ofPattern("MMM d, HH:mm", Locale.getDefault())
+    private fun getDateTimeFormatter(): DateTimeFormatter = localizedFormatter("MMM d, HH:mm") { locale -> DateTimeFormatter.ofPattern("MMM d, HH:mm", locale) }
 
     private val backupTimestampFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd_HHmmss", Locale.US)
 
     fun formatDateTime(timestamp: Long): String {
         val dateTime =
             LocalDateTime.ofInstant(
-                java.time.Instant.ofEpochMilli(timestamp),
-                java.time.ZoneId.systemDefault(),
+                Instant.ofEpochMilli(timestamp),
+                ZoneId.systemDefault(),
             )
         return dateTime.format(getDateTimeFormatter())
     }
@@ -66,15 +84,30 @@ object DateUtils {
      */
     fun backupFileTimestamp(timestamp: Long = System.currentTimeMillis()): String = LocalDateTime
         .ofInstant(
-            java.time.Instant.ofEpochMilli(timestamp),
-            java.time.ZoneId.systemDefault(),
+            Instant.ofEpochMilli(timestamp),
+            ZoneId.systemDefault(),
         ).format(backupTimestampFormatter)
 
     fun formatPublishedDate(publishedAt: String?): String? {
         if (publishedAt.isNullOrBlank()) return null
 
         val date = parseDate(publishedAt) ?: return publishedAt
+        return formatLocalDate(date)
+    }
 
+    /**
+     * Formats an already-parsed publication timestamp (epoch milliseconds) with the same output as
+     * [formatPublishedDate] for a string, without re-running the format guesses. Queue rows call
+     * this instead of parsing their date string on every composition.
+     */
+    fun formatPublishedDate(timestampMs: Long?): String? {
+        if (timestampMs == null) return null
+        val date = Instant.ofEpochMilli(timestampMs).atZone(ZoneId.systemDefault()).toLocalDate()
+        return formatLocalDate(date)
+    }
+
+    /** Omits the year for dates in the current year, matching the published-date style. */
+    private fun formatLocalDate(date: LocalDate): String {
         val currentYear = LocalDate.now().year
         return if (date.year == currentYear) {
             date.format(getOutputWithoutYear())
@@ -97,7 +130,7 @@ object DateUtils {
             try {
                 return LocalDateTime
                     .parse(dateString, formatter)
-                    .atZone(java.time.ZoneId.systemDefault())
+                    .atZone(ZoneId.systemDefault())
                     .toInstant()
                     .toEpochMilli()
             } catch (_: Exception) {
@@ -105,7 +138,7 @@ object DateUtils {
             try {
                 return LocalDate
                     .parse(dateString, formatter)
-                    .atStartOfDay(java.time.ZoneId.systemDefault())
+                    .atStartOfDay(ZoneId.systemDefault())
                     .toInstant()
                     .toEpochMilli()
             } catch (_: Exception) {

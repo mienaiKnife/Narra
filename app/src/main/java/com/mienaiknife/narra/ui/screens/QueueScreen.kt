@@ -176,6 +176,26 @@ fun QueueScreenContent(
 
     var draggedItemIndex by remember { mutableIntStateOf(-1) }
     var draggingOffset by remember { mutableFloatStateOf(0f) }
+    // The index the gesture started from, so the whole drag becomes one persisted move on drop.
+    var dragStartIndex by remember { mutableIntStateOf(-1) }
+    // Local visual order while a row is being dragged. Null means "follow the emitted articles".
+    var dragOrderIds by remember { mutableStateOf<List<String>?>(null) }
+
+    val displayedArticles = remember(articles, dragOrderIds) {
+        val order = dragOrderIds ?: return@remember articles
+        val articlesById = articles.associateBy { it.id }
+        order.mapNotNull { id -> articlesById[id] }
+    }
+    val currentDisplayedArticles by rememberUpdatedState(displayedArticles)
+
+    // The emitted queue replaces the local order on its next change. That change is normally the
+    // reorder the drop requested, so the released row stays where it was dropped while the database
+    // write and the flow emission travel back; any other change still wins, so the list can never
+    // stay pinned to a stale local order.
+    LaunchedEffect(articles) {
+        if (dragOrderIds == null || draggedItemIndex != -1) return@LaunchedEffect
+        dragOrderIds = null
+    }
 
     val totalHours = TimeUnit.MILLISECONDS.toHours(totalRemainingTimeMs)
     val totalMinutes = TimeUnit.MILLISECONDS.toMinutes(totalRemainingTimeMs) % 60
@@ -314,7 +334,7 @@ fun QueueScreenContent(
                         contentPadding = PaddingValues(bottom = spacing.listBottom),
                     ) {
                         itemsIndexed(
-                            items = articles,
+                            items = displayedArticles,
                             key = { _, article -> article.id },
                         ) { index, article ->
                             val isDragged = index == draggedItemIndex
@@ -322,7 +342,6 @@ fun QueueScreenContent(
                                 if (isDragged) IntOffset(0, draggingOffset.toInt()) else IntOffset.Zero
                             val zIndex = if (isDragged) 1f else 0f
                             val currentIndex by rememberUpdatedState(index)
-                            val currentArticles by rememberUpdatedState(articles)
 
                             QueueItem(
                                 article = article,
@@ -341,6 +360,9 @@ fun QueueScreenContent(
                                     detectDragGestures(
                                         onDragStart = { _ ->
                                             draggedItemIndex = currentIndex
+                                            dragStartIndex = currentIndex
+                                            draggingOffset = 0f
+                                            dragOrderIds = currentDisplayedArticles.map { it.id }
                                         },
                                         onDrag = { change, dragAmount ->
                                             change.consume()
@@ -360,20 +382,40 @@ fun QueueScreenContent(
                                                     else -> currentDraggedIndex
                                                 }
 
-                                                if (targetIndex in currentArticles.indices && targetIndex != currentDraggedIndex) {
-                                                    onReorder(currentDraggedIndex, targetIndex)
+                                                val order = dragOrderIds ?: currentDisplayedArticles.map { it.id }
+                                                if (targetIndex in order.indices && targetIndex != currentDraggedIndex) {
+                                                    // Reorder the local list only; the queue is written
+                                                    // once, when the gesture ends.
+                                                    dragOrderIds = order.toMutableList().apply {
+                                                        add(targetIndex, removeAt(currentDraggedIndex))
+                                                    }
                                                     draggedItemIndex = targetIndex
                                                     draggingOffset = 0f
                                                 }
                                             }
                                         },
                                         onDragEnd = {
+                                            val fromIndex = dragStartIndex
+                                            val toIndex = draggedItemIndex
                                             draggedItemIndex = -1
                                             draggingOffset = 0f
+                                            dragStartIndex = -1
+                                            if (fromIndex == -1 || toIndex == -1 || fromIndex == toIndex) {
+                                                dragOrderIds = null
+                                            } else {
+                                                // Moving a row step by step is the same permutation as
+                                                // moving it straight from where it started to where it
+                                                // was dropped, so one move persists what is on screen.
+                                                onReorder(fromIndex, toIndex)
+                                            }
                                         },
                                         onDragCancel = {
+                                            // Nothing was written during the drag, so dropping the
+                                            // local order restores the pre-drag order.
                                             draggedItemIndex = -1
                                             draggingOffset = 0f
+                                            dragStartIndex = -1
+                                            dragOrderIds = null
                                         },
                                     )
                                 },

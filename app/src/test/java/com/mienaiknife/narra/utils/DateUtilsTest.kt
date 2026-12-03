@@ -21,13 +21,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 class DateUtilsTest {
     @Test
     fun `formatPublishedDate handles null or blank`() {
-        assertNull(DateUtils.formatPublishedDate(null))
+        // Cast because the timestamp overload makes a bare null call ambiguous.
+        assertNull(DateUtils.formatPublishedDate(null as String?))
         assertNull(DateUtils.formatPublishedDate(""))
         assertNull(DateUtils.formatPublishedDate("  "))
+        assertNull(DateUtils.formatPublishedDate(null as Long?))
     }
 
     @Test
@@ -43,6 +46,44 @@ class DateUtilsTest {
         val dateString = "2023-05-21"
         val formatted = DateUtils.formatPublishedDate(dateString)
         assertEquals("May 21, 2023", formatted)
+    }
+
+    @Test
+    fun `formatPublishedDate formats a timestamp in the current year without the year`() {
+        // Built in the system zone so the expectation holds on any machine.
+        val timestamp = LocalDate
+            .now()
+            .withMonth(5)
+            .withDayOfMonth(21)
+            .atStartOfDay(ZoneId.systemDefault())
+            .toInstant()
+            .toEpochMilli()
+
+        assertEquals("May 21", DateUtils.formatPublishedDate(timestamp))
+    }
+
+    @Test
+    fun `formatPublishedDate formats a timestamp from another year with the year`() {
+        val timestamp = LocalDate
+            .of(2023, 5, 21)
+            .atStartOfDay(ZoneId.systemDefault())
+            .toInstant()
+            .toEpochMilli()
+
+        assertEquals("May 21, 2023", DateUtils.formatPublishedDate(timestamp))
+    }
+
+    @Test
+    fun `formatPublishedDate timestamp overload matches the string overload for RFC 1123`() {
+        // Built in the system zone so both overloads describe the same local day everywhere, then
+        // rendered as the RFC 1123 header value a feed publishes.
+        val zoned = LocalDate.of(2025, 5, 21).atStartOfDay(ZoneId.systemDefault())
+        val rfc1123 = DateTimeFormatter.RFC_1123_DATE_TIME.format(zoned)
+
+        assertEquals(
+            DateUtils.formatPublishedDate(rfc1123),
+            DateUtils.formatPublishedDate(zoned.toInstant().toEpochMilli()),
+        )
     }
 
     @Test

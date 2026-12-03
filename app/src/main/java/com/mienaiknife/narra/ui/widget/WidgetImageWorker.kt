@@ -82,13 +82,14 @@ constructor(
 
     private suspend fun updateWidgetState(path: String) {
         val glanceIds = GlanceAppWidgetManager(context).getGlanceIds(NarraWidget::class.java)
+        val widget = NarraWidget()
         glanceIds.forEach { glanceId ->
-            updateAppWidgetState(context, NarraWidget().stateDefinition, glanceId) { prefs ->
+            updateAppWidgetState(context, widget.stateDefinition, glanceId) { prefs ->
                 val mutablePrefs = prefs.toMutablePreferences()
                 mutablePrefs[WidgetManager.KEY_IMAGE_PATH] = path
                 mutablePrefs
             }
-            NarraWidget().update(context, glanceId)
+            widget.update(context, glanceId)
         }
     }
 }
