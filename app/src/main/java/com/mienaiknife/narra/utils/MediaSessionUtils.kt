@@ -123,17 +123,11 @@ object MediaSessionUtils {
             try {
                 val setExtrasMethod = findMethod(sessionCompat, "setExtras", Bundle::class.java)
                 val extras = Bundle().apply {
-                    putBoolean("android.media.IS_EXPLICIT", true)
                     putLong("android.media.IS_EXPLICIT", 1L)
-                    putBoolean("android.media.session.extra.EXTRA_SLOT_RESERVATION", true)
                     putLong("android.media.session.extra.EXTRA_SLOT_RESERVATION", 3L)
-                    putBoolean("android.media.session.extra.EXTRA_RESERVE_PLAY_PAUSE", true)
                     putLong("android.media.session.extra.EXTRA_RESERVE_PLAY_PAUSE", 1L)
-                    putBoolean("android.media.session.extra.RESERVE_PLAY_PAUSE", true)
                     putLong("android.media.session.extra.RESERVE_PLAY_PAUSE", 1L)
-                    putBoolean("android.media.session.extra.RESERVE_SKIP_NEXT", true)
                     putLong("android.media.session.extra.RESERVE_SKIP_NEXT", 1L)
-                    putBoolean("android.media.session.extra.RESERVE_SKIP_PREV", true)
                     putLong("android.media.session.extra.RESERVE_SKIP_PREV", 1L)
                     putParcelable("android.media.session.extra.MEDIA_BUTTON_RECEIVER", mbrPendingIntent)
                     putString("android.media.session.extra.KEY_EVENT_RECEIVER_PACKAGE", context.packageName)

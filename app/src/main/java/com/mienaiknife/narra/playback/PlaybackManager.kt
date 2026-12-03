@@ -20,7 +20,6 @@ import android.content.Intent
 import android.os.Build
 import android.widget.Toast
 import androidx.annotation.OptIn
-import androidx.core.net.toUri
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
@@ -249,8 +248,7 @@ class PlaybackManager @Inject constructor(
 
         val currentItems = (0 until ttsPlayer.mediaItemCount).map { ttsPlayer.getMediaItemAt(it) }
         val newItems = queueArticles.map { article ->
-            val artworkUrl = article.imageUrl ?: article.feedImageUrl
-            val artworkUri = artworkUrl?.takeIf { it.startsWith("http") }?.toUri()
+            val artworkUri = article.artworkUri()
             MediaItem.Builder()
                 .setMediaId(article.id)
                 .setUri("tts://${article.id}")

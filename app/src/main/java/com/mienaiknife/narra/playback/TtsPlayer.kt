@@ -21,7 +21,6 @@ import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
-import androidx.core.net.toUri
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -72,6 +71,61 @@ class TtsPlayer @Inject constructor(
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var isInvalidationPending = false
+
+    /**
+     * The command set never changes, so it is built once instead of on every [getState] call, which
+     * runs on each spoken word.
+     */
+    private val availableCommands: Player.Commands = Player.Commands.Builder()
+        .addAll(
+            COMMAND_PLAY_PAUSE,
+            COMMAND_PREPARE,
+            COMMAND_STOP,
+            COMMAND_SEEK_TO_DEFAULT_POSITION,
+            COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
+            COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+            COMMAND_SEEK_TO_PREVIOUS,
+            COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+            COMMAND_SEEK_TO_NEXT,
+            COMMAND_SEEK_TO_MEDIA_ITEM,
+            COMMAND_SEEK_BACK,
+            COMMAND_SEEK_FORWARD,
+            COMMAND_SET_SPEED_AND_PITCH,
+            COMMAND_SET_SHUFFLE_MODE,
+            COMMAND_SET_REPEAT_MODE,
+            COMMAND_GET_CURRENT_MEDIA_ITEM,
+            COMMAND_GET_TIMELINE,
+            COMMAND_GET_METADATA,
+            COMMAND_SET_PLAYLIST_METADATA,
+            COMMAND_SET_MEDIA_ITEM,
+            COMMAND_CHANGE_MEDIA_ITEMS,
+            COMMAND_GET_AUDIO_ATTRIBUTES,
+            COMMAND_GET_VOLUME,
+            COMMAND_GET_DEVICE_VOLUME,
+            COMMAND_SET_VOLUME,
+            COMMAND_SET_DEVICE_VOLUME_WITH_FLAGS,
+            COMMAND_GET_TRACKS,
+            COMMAND_RELEASE,
+        )
+        .build()
+
+    /**
+     * Inputs of the derived playlist of [MediaItemData]. [getState] runs on every spoken word and
+     * used to rebuild that list each time; it only has to be rebuilt when one of these changes.
+     */
+    private data class PlaylistSnapshot(
+        val mediaRevision: Int,
+        val currentItemIndex: Int,
+        val isPreparing: Boolean,
+        val totalDurationMs: Long,
+        val hasParagraphs: Boolean,
+    )
+
+    /** Bumped whenever [mediaItems], [_currentMediaItem] change. */
+    private var mediaRevision = 0
+
+    private var cachedPlaylistSnapshot: PlaylistSnapshot? = null
+    private var cachedPlaylist: List<MediaItemData> = emptyList()
 
     private fun throttleInvalidateState() {
         if (!isInvalidationPending) {
@@ -129,13 +183,10 @@ class TtsPlayer @Inject constructor(
     private var timeline = PlaybackTimeline(emptyList())
 
     /**
-     * Keeps only a small window of paragraphs queued ahead of playback instead of the whole
-     * article; see [ParagraphLookAhead] and [PARAGRAPH_LOOK_AHEAD].
+     * Keeps a bounded window of paragraphs queued ahead of playback instead of the whole article;
+     * see [ParagraphLookAhead] and [PARAGRAPH_LOOK_AHEAD_MS].
      */
-    private var paragraphLookAhead = ParagraphLookAhead(
-        paragraphCount = 0,
-        lookAhead = PARAGRAPH_LOOK_AHEAD,
-    )
+    private var paragraphLookAhead = lookAheadFor(emptyList())
 
     private var _seekForwardIncrement = 15000L
     private var _seekBackIncrement = 15000L
@@ -310,46 +361,7 @@ class TtsPlayer @Inject constructor(
         .build()
 
     override fun getState(): State {
-        val playlist = if (_currentMediaItem != null || mediaItems.isNotEmpty() || isPreparing) {
-            val itemsToUse = if (mediaItems.isNotEmpty()) mediaItems else listOfNotNull(_currentMediaItem)
-
-            if (itemsToUse.isEmpty() && isPreparing) {
-                val dummyItem = MediaItem.Builder()
-                    .setMediaId("preparing")
-                    .setMediaMetadata(
-                        MediaMetadata.Builder()
-                            .setTitle(context.getString(R.string.state_loading))
-                            .build(),
-                    )
-                    .build()
-                listOf(
-                    MediaItemData.Builder(dummyItem)
-                        .setUid(dummyItem.mediaId)
-                        .build(),
-                )
-            } else {
-                (0 until itemsToUse.size).map { i ->
-                    val item = itemsToUse[i]
-                    val durationUs = if (i == currentItemIndex && paragraphs.isNotEmpty()) {
-                        // Real-time estimate, in the same unit as the reported position. Media3
-                        // resolves relative seeks by adding milliseconds to that position, so a
-                        // unit mismatch makes "forward 30 s" jump by paragraphs.
-                        timeline.totalDurationMs * 1000L
-                    } else {
-                        C.TIME_UNSET
-                    }
-
-                    MediaItemData.Builder(item)
-                        .setUid(item.mediaId)
-                        .setDurationUs(durationUs)
-                        .setIsSeekable(true)
-                        .setMediaMetadata(item.mediaMetadata)
-                        .build()
-                }
-            }
-        } else {
-            emptyList()
-        }
+        val playlist = playlistItems()
 
         val currentPositionMs = timeline.positionMs(currentParagraphIndex, resumeWordOffset)
 
@@ -364,39 +376,7 @@ class TtsPlayer @Inject constructor(
         }
 
         return State.Builder()
-            .setAvailableCommands(
-                Player.Commands.Builder()
-                    .addAll(
-                        COMMAND_PLAY_PAUSE,
-                        COMMAND_PREPARE,
-                        COMMAND_STOP,
-                        COMMAND_SEEK_TO_DEFAULT_POSITION,
-                        COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
-                        COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
-                        COMMAND_SEEK_TO_PREVIOUS,
-                        COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
-                        COMMAND_SEEK_TO_NEXT,
-                        COMMAND_SEEK_TO_MEDIA_ITEM,
-                        COMMAND_SEEK_BACK,
-                        COMMAND_SEEK_FORWARD,
-                        COMMAND_SET_SPEED_AND_PITCH,
-                        COMMAND_SET_SHUFFLE_MODE,
-                        COMMAND_SET_REPEAT_MODE,
-                        COMMAND_GET_CURRENT_MEDIA_ITEM,
-                        COMMAND_GET_TIMELINE,
-                        COMMAND_GET_METADATA,
-                        COMMAND_SET_PLAYLIST_METADATA,
-                        COMMAND_SET_MEDIA_ITEM,
-                        COMMAND_CHANGE_MEDIA_ITEMS,
-                        COMMAND_GET_AUDIO_ATTRIBUTES,
-                        COMMAND_GET_VOLUME,
-                        COMMAND_GET_DEVICE_VOLUME,
-                        COMMAND_SET_VOLUME,
-                        COMMAND_SET_DEVICE_VOLUME_WITH_FLAGS,
-                        COMMAND_GET_TRACKS,
-                        COMMAND_RELEASE,
-                    ).build(),
-            )
+            .setAvailableCommands(availableCommands)
             .setPlayWhenReady(_playWhenReady, PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
             .setPlaybackState(currentPlaybackState)
             .setPlaybackParameters(_playbackParameters)
@@ -410,6 +390,64 @@ class TtsPlayer @Inject constructor(
             .setSeekBackIncrementMs(_seekBackIncrement)
             .setSeekForwardIncrementMs(_seekForwardIncrement)
             .build()
+    }
+
+    /** The cached playlist of [MediaItemData], rebuilt only when one of its inputs changed. */
+    private fun playlistItems(): List<MediaItemData> {
+        val snapshot = PlaylistSnapshot(
+            mediaRevision = mediaRevision,
+            currentItemIndex = currentItemIndex,
+            isPreparing = isPreparing,
+            totalDurationMs = timeline.totalDurationMs,
+            hasParagraphs = paragraphs.isNotEmpty(),
+        )
+        if (snapshot == cachedPlaylistSnapshot) return cachedPlaylist
+
+        val playlist = buildPlaylistItems()
+        cachedPlaylistSnapshot = snapshot
+        cachedPlaylist = playlist
+        return playlist
+    }
+
+    private fun buildPlaylistItems(): List<MediaItemData> {
+        if (_currentMediaItem == null && mediaItems.isEmpty() && !isPreparing) return emptyList()
+
+        val itemsToUse = if (mediaItems.isNotEmpty()) mediaItems else listOfNotNull(_currentMediaItem)
+
+        if (itemsToUse.isEmpty() && isPreparing) {
+            val dummyItem = MediaItem.Builder()
+                .setMediaId("preparing")
+                .setMediaMetadata(
+                    MediaMetadata.Builder()
+                        .setTitle(context.getString(R.string.state_loading))
+                        .build(),
+                )
+                .build()
+            return listOf(
+                MediaItemData.Builder(dummyItem)
+                    .setUid(dummyItem.mediaId)
+                    .build(),
+            )
+        }
+
+        return (0 until itemsToUse.size).map { i ->
+            val item = itemsToUse[i]
+            val durationUs = if (i == currentItemIndex && paragraphs.isNotEmpty()) {
+                // Real-time estimate, in the same unit as the reported position. Media3
+                // resolves relative seeks by adding milliseconds to that position, so a
+                // unit mismatch makes "forward 30 s" jump by paragraphs.
+                timeline.totalDurationMs * 1000L
+            } else {
+                C.TIME_UNSET
+            }
+
+            MediaItemData.Builder(item)
+                .setUid(item.mediaId)
+                .setDurationUs(durationUs)
+                .setIsSeekable(true)
+                .setMediaMetadata(item.mediaMetadata)
+                .build()
+        }
     }
 
     override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
@@ -461,7 +499,7 @@ class TtsPlayer @Inject constructor(
         releasePlaybackResources()
         paragraphs = emptyList()
         timeline = PlaybackTimeline(emptyList())
-        paragraphLookAhead = ParagraphLookAhead(paragraphCount = 0, lookAhead = PARAGRAPH_LOOK_AHEAD)
+        paragraphLookAhead = lookAheadFor(emptyList())
         currentParagraphIndex = 0
         resumeWordOffset = 0
         baseWordOffset = 0
@@ -481,6 +519,7 @@ class TtsPlayer @Inject constructor(
         mediaItems.clear()
         mediaItems.addAll(items)
         currentItemIndex = if (items.isEmpty()) 0 else startIndex.coerceIn(0, items.size - 1)
+        mediaRevision++
         invalidateState()
         return Futures.immediateVoidFuture()
     }
@@ -608,17 +647,16 @@ class TtsPlayer @Inject constructor(
         isEngineSpeaking = false
         paragraphs = parsedParagraphs
         timeline = PlaybackTimeline(parsedParagraphs.map { it.text })
-        paragraphLookAhead = ParagraphLookAhead(
-            paragraphCount = parsedParagraphs.size,
-            lookAhead = PARAGRAPH_LOOK_AHEAD,
-        )
+        paragraphLookAhead = lookAheadFor(parsedParagraphs)
         if (paragraphs.isEmpty()) {
             _playbackState = STATE_ENDED
             invalidateState()
             return
         }
-        val artworkUrl = article.imageUrl ?: article.feedImageUrl
-        val artworkUri = artworkUrl?.takeIf { it.startsWith("http") }?.toUri()
+        // Prefer the on-disk copy: feed thumbnails and imported EPUB covers are cached locally, and
+        // Coil would otherwise re-download an image the device already has.
+        val artworkModel = article.artworkModel()
+        val artworkUri = article.artworkUri()
         val mediaItem = MediaItem.Builder()
             .setMediaId(article.id)
             .setUri("tts://${article.id}")
@@ -645,6 +683,7 @@ class TtsPlayer @Inject constructor(
         } else {
             mediaItems.indexOfFirst { it.mediaId == article.id }
         }
+        mediaRevision++
         _playbackState = STATE_READY
         currentParagraphIndex = article.currentParagraphIndex.coerceIn(0, paragraphs.size - 1).takeIf { paragraphs.isNotEmpty() } ?: 0
         val originalOffset = article.currentWordOffset.coerceAtLeast(0)
@@ -670,8 +709,8 @@ class TtsPlayer @Inject constructor(
             currentWordRange = null
         }
         _playWhenReady = playWhenReady
-        if (artworkUrl != null) {
-            loadArtwork(artworkUrl, article.id)
+        if (artworkModel != null) {
+            loadArtwork(artworkModel, article.id)
         }
         if (playWhenReady) {
             requestAudioFocus()
@@ -710,6 +749,7 @@ class TtsPlayer @Inject constructor(
                         if (index != -1) {
                             mediaItems[index] = _currentMediaItem!!
                         }
+                        mediaRevision++
                         invalidateState()
                     }
                 }
@@ -736,10 +776,13 @@ class TtsPlayer @Inject constructor(
     /**
      * Starts playback at [startIndex] from character [wordOffset] and primes the look-ahead window.
      *
-     * Only [PARAGRAPH_LOOK_AHEAD] paragraphs beyond [startIndex] are enqueued: every queued
-     * paragraph becomes buffered PCM inside the engine, so enqueueing the whole article makes a long
-     * article synthesize minutes ahead of playback (CPU pegged, native heap past 1 GB). The window
-     * is extended by [queueParagraphsAhead] as playback advances.
+     * Only a bounded window of paragraphs is enqueued beyond [startIndex]: every queued paragraph
+     * becomes buffered PCM inside the engine, so enqueueing the whole article makes a long article
+     * synthesize minutes ahead of playback (CPU pegged, native heap past 1 GB). The window is sized
+     * by estimated audio time, not by a fixed count, because a run of headings, list bullets or
+     * embedded-post captions is only a second or two long: a two-paragraph window used to drain
+     * before the engine had even started the long paragraph after them, which was audible as a
+     * multi-second silence. [queueParagraphsAhead] extends the window as playback advances.
      */
     private fun speakCurrentFrom(startIndex: Int, wordOffset: Int = 0) {
         if (startIndex !in paragraphs.indices) return
@@ -765,6 +808,15 @@ class TtsPlayer @Inject constructor(
             ttsEngine.enqueue(speakable.text, index.toString())
         }
     }
+
+    /** Builds a look-ahead window sized by the estimated spoken duration of [paragraphs]. */
+    private fun lookAheadFor(paragraphs: List<SpeakableText>): ParagraphLookAhead = ParagraphLookAhead(
+        paragraphDurationsMs = LongArray(paragraphs.size) {
+            estimateParagraphDurationMs(paragraphs[it].text)
+        },
+        lookAheadMs = PARAGRAPH_LOOK_AHEAD_MS,
+        maxParagraphs = MAX_QUEUED_PARAGRAPHS,
+    )
 
     fun seekToWord(paragraphIndex: Int, wordRange: IntRange, playWhenReady: Boolean = true) {
         if (paragraphIndex in paragraphs.indices) {
@@ -824,14 +876,21 @@ class TtsPlayer @Inject constructor(
         const val VOLUME_DUCKED = 0.2f
 
         /**
-         * Paragraphs kept queued beyond the one being heard. Every queued paragraph is synthesized
-         * into buffered PCM, so this is the memory ceiling of a long article: with a window of two,
-         * the next paragraph is already ready before the current one ends, while the article never
-         * synthesizes more than a couple of paragraphs ahead. Raising it smooths playback of very
-         * short paragraphs on slow models at the cost of memory; lowering it to one risks a gap
-         * between paragraphs because Kokoro can take a few seconds per paragraph.
+         * Estimated spoken audio kept queued beyond the paragraph being heard. The window is
+         * measured in seconds rather than paragraphs on purpose: articles contain runs of headings,
+         * list bullets and one-line captions that are only a second or two long, and a fixed count
+         * of them drains before the engine has started the long paragraph after them. That is
+         * buffered as a multi-second silence right where the long paragraph begins, most visibly
+         * before quoted posts. Audio time also keeps the window small for long paragraphs, where a
+         * single paragraph is already minutes of buffered PCM.
          */
-        const val PARAGRAPH_LOOK_AHEAD = 2
+        const val PARAGRAPH_LOOK_AHEAD_MS = 30_000L
+
+        /**
+         * Hard cap on paragraphs queued ahead, so a run of blank or single-word paragraphs (list
+         * markers, images) cannot enqueue an unbounded number of engine requests in one step.
+         */
+        const val MAX_QUEUED_PARAGRAPHS = 16
     }
 }
 
@@ -937,10 +996,20 @@ internal class PlaybackTimeline(private val paragraphTexts: List<String>) {
     fun locate(positionMs: Long): TimelineLocation {
         if (paragraphTexts.isEmpty()) return TimelineLocation(paragraphIndex = 0, charOffset = 0)
         val clamped = positionMs.coerceIn(0L, (totalDurationMs - 1).coerceAtLeast(0L))
-        var index = 0
-        for (candidate in paragraphTexts.indices) {
-            if (paragraphStartMs[candidate] <= clamped) index = candidate else break
+        // Last paragraph whose start is at or before the target. Paragraph starts increase with the
+        // index (every duration has a floor), so this is a binary search rather than a full scan:
+        // seeking happened on every skip and the article can hold hundreds of paragraphs.
+        var low = 0
+        var high = paragraphStartMs.lastIndex
+        while (low < high) {
+            val mid = (low + high + 1) / 2
+            if (paragraphStartMs[mid] <= clamped) {
+                low = mid
+            } else {
+                high = mid - 1
+            }
         }
+        val index = low
         val duration = paragraphDurationsMs[index]
         val within = clamped - paragraphStartMs[index]
         val length = paragraphTexts[index].length
@@ -956,14 +1025,19 @@ internal class PlaybackTimeline(private val paragraphTexts: List<String>) {
 /**
  * Tracks how far the paragraph queue is primed ahead of the paragraph being played.
  *
- * [TtsPlayer] enqueues only [lookAhead] paragraphs beyond the one currently playing instead of the
- * whole article. The bookkeeping is kept here, free of Android types, so the window can be tested:
- * nothing may be skipped, nothing may be enqueued past the end, and advancing playback must keep
- * exactly the window full.
+ * [TtsPlayer] enqueues a bounded window of estimated audio beyond the paragraph currently playing
+ * instead of the whole article. The bookkeeping is kept here, free of Android types, so the window
+ * can be tested: nothing may be skipped, nothing may be enqueued past the end, and advancing
+ * playback must keep the window full.
+ *
+ * The window is measured in audio time rather than paragraph count because short paragraphs (list
+ * markers, headings, captions) drain a count-based window long before the next long paragraph has
+ * been synthesized, which playback hears as silence at the start of that paragraph.
  */
 internal class ParagraphLookAhead(
-    private val paragraphCount: Int,
-    private val lookAhead: Int,
+    private val paragraphDurationsMs: LongArray,
+    private val lookAheadMs: Long,
+    private val maxParagraphs: Int,
 ) {
     /** Highest paragraph index handed to the engine, or -1 when nothing is queued. */
     var lastEnqueuedIndex: Int = -1
@@ -975,20 +1049,47 @@ internal class ParagraphLookAhead(
     }
 
     /**
-     * Returns the contiguous indices that still have to be enqueued so that [anchor] plus
-     * [lookAhead] more paragraphs are ready, and marks them as enqueued. Empty when the window is
-     * already full, when the article is exhausted, or when nothing is loaded.
+     * Returns the contiguous indices that still have to be enqueued so that at least [lookAheadMs]
+     * of estimated speech is ready beyond [anchor], and marks them as enqueued. Empty when the
+     * window already holds enough audio, when the article is exhausted, or when nothing is loaded.
+     *
+     * At least one paragraph is always queued ahead while the article has one, even if that
+     * paragraph alone is longer than the window: otherwise the engine would have nothing to
+     * synthesize next while the current paragraph finishes.
      */
     fun pendingFrom(anchor: Int): IntRange {
-        if (paragraphCount <= 0) return IntRange.EMPTY
-        val safeAnchor = anchor.coerceIn(0, paragraphCount - 1)
+        if (paragraphDurationsMs.isEmpty()) return IntRange.EMPTY
+        val safeAnchor = anchor.coerceIn(0, paragraphDurationsMs.lastIndex)
         // A jump forward (seek forward, engine error recovery) can leave the window behind the
         // anchor; resynchronize instead of replaying paragraphs that already finished.
         if (lastEnqueuedIndex < safeAnchor) lastEnqueuedIndex = safeAnchor
-        val limit = minOf(paragraphCount - 1, safeAnchor + lookAhead)
-        val next = lastEnqueuedIndex + 1
-        if (next > limit) return IntRange.EMPTY
-        lastEnqueuedIndex = limit
-        return next..limit
+
+        val first = lastEnqueuedIndex + 1
+        if (first > paragraphDurationsMs.lastIndex) return IntRange.EMPTY
+
+        // Audio already queued beyond the anchor. The paragraph being played is not "ahead": its
+        // audio is already in the track, so it does not count toward the window.
+        var queuedMs = 0L
+        for (index in safeAnchor + 1..lastEnqueuedIndex) {
+            queuedMs += paragraphDurationsMs[index]
+        }
+        if (lastEnqueuedIndex > safeAnchor &&
+            (queuedMs >= lookAheadMs || lastEnqueuedIndex - safeAnchor >= maxParagraphs)
+        ) {
+            return IntRange.EMPTY
+        }
+
+        var last = lastEnqueuedIndex
+        while (last + 1 <= paragraphDurationsMs.lastIndex) {
+            val next = last + 1
+            if (next - safeAnchor > maxParagraphs) break
+            last = next
+            queuedMs += paragraphDurationsMs[next]
+            if (queuedMs >= lookAheadMs) break
+        }
+        if (last == lastEnqueuedIndex) return IntRange.EMPTY
+        val range = first..last
+        lastEnqueuedIndex = last
+        return range
     }
 }

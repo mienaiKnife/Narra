@@ -455,6 +455,8 @@
     <string name="error_article_not_found">Article not found</string>
     <string name="error_no_tts_model_selected">No on-device voice model selected</string>
     <string name="state_loading">Loading…</string>
+    <!-- Shown by the foreground-service notification before any article is selected. -->
+    <string name="playback_service_ready">Ready</string>
 
     <!-- Backup/Import Messages -->
     <plurals name="message_imported_feeds">
