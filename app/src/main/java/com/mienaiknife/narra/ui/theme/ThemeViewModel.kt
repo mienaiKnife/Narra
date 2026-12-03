@@ -15,7 +15,6 @@
  */
 package com.mienaiknife.narra.ui.theme
 
-import android.content.Context
 import androidx.lifecycle.ViewModel
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.StateFlow
@@ -28,11 +27,6 @@ constructor(
     private val themeManager: ThemeManager,
 ) : ViewModel() {
     open val uiState: StateFlow<ThemeUiState> = themeManager.uiState
-
-    // Kept for backward compatibility if needed by Compose previews or other manual initializations
-    open fun initialize(context: Context) {
-        // No-op as it's now handled by Hilt injection
-    }
 
     fun setDarkMode(enabled: Boolean) {
         themeManager.setDarkMode(enabled)

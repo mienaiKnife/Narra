@@ -137,8 +137,10 @@ android {
     }
     packaging {
         resources {
-            // Merge (do not drop) license notices shipped by dependencies; Epublib is LGPL-3.0
-            // and its notice must be preserved in the distributed APK.
+            // Merge (do not drop) license notices shipped by dependencies. Epublib is LGPL-3.0, but
+            // its jar ships no notice file, so the license is distributed from res/raw instead
+            // (license_epublib.txt, kept alive by the licenses screen). This rule is a safety net
+            // for any dependency that does ship META-INF/AL2.0 or META-INF/LGPL2.1.
             merges += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
@@ -244,7 +246,10 @@ tasks.register<JacocoReport>("jacocoTestReport") {
 dependencies {
     coreLibraryDesugaring(libs.desugar.jdk.libs)
     implementation(libs.androidx.core.ktx)
-    implementation(libs.material)
+    // No com.google.android.material dependency: all UI is Compose Material3 (which ships its own
+    // theming) and Theme.Narra inherits the platform theme, so the Views library has no users. See
+    // app/src/main/res/values/themes.xml. Theme.SplashScreen comes from core-splashscreen, whose
+    // parents are platform themes, so the splash theme resolves without Material too.
     implementation(libs.androidx.core.splashscreen)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
@@ -289,8 +294,12 @@ dependencies {
     implementation(libs.sqlcipher)
     implementation(libs.androidx.glance.appwidget)
     implementation(libs.androidx.glance.material3)
+    // NarraWidget.kt declares its Glance @Preview in the main source set, so glance-preview has to
+    // stay on the release compile classpath. glance-appwidget-preview has no source-set users at
+    // all (it only backs widget preview rendering) and contributes no manifest components, so it is
+    // debug-only.
     implementation(libs.androidx.glance.preview)
-    implementation(libs.androidx.glance.appwidget.preview)
+    debugImplementation(libs.androidx.glance.appwidget.preview)
     ksp(libs.androidx.hilt.compiler)
     testImplementation(libs.junit)
     testImplementation(libs.mockito.core)
