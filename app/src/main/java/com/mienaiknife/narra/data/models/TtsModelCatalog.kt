@@ -164,7 +164,7 @@ internal object TtsModelCatalog {
             ),
             TtsModel(
                 id = "kokoro-en-v0_19",
-                name = "Kokoro",
+                name = "Kokoro v0.19",
                 language = "en",
                 voice = VoiceProfile(
                     quality = VoiceQuality.HIGH,
