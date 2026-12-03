@@ -23,12 +23,14 @@ import com.mienaiknife.narra.utils.HtmlUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import net.dankito.readability4j.Readability4J
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.jsoup.Jsoup
+import org.jsoup.nodes.Document
 import java.net.URI
 import java.util.UUID
 import javax.inject.Inject
@@ -38,6 +40,55 @@ class WebDataSourceImpl
 constructor(
     private val okHttpClient: OkHttpClient,
 ) : WebDataSource {
+    private companion object {
+        /** Elements that pre-cleaning must never remove, even when they match a junk selector. */
+        val STRUCTURAL_TAGS = setOf("body", "html", "article", "main")
+
+        val JUNK_SELECTORS =
+            listOf(
+                "nav",
+                "footer",
+                "aside",
+                "script",
+                "style",
+                "noscript",
+                "iframe",
+                "form",
+                ".social",
+                ".share",
+                ".ad-",
+                ".banner",
+                ".related",
+                ".recommend",
+                ".comment",
+                "#social",
+                "#share",
+                "#ad-",
+                "#banner",
+                "#related",
+                "#recommend",
+                "#comment",
+                "[class*=social]",
+                "[class*=share]",
+                "[class*=related]",
+                "[class*=recommend]",
+                "[id*=social]",
+                "[id*=share]",
+                "[id*=related]",
+                "[id*=recommend]",
+            )
+
+        /**
+         * The same selectors as one group: Jsoup evaluates a comma-separated group in a single
+         * pass, instead of one full document scan per selector.
+         */
+        val JUNK_SELECTOR = JUNK_SELECTORS.joinToString(", ")
+
+        val JSON_LD_DATE_KEYS = listOf("datePublished", "dateCreated", "uploadDate")
+
+        val JSON_LD_IMAGE_KEYS = listOf("image", "thumbnailUrl")
+    }
+
     override suspend fun downloadArticle(url: String): Result<Article> {
         if (!UrlUtils.isPublicUrl(url)) {
             return Result.failure(
@@ -75,13 +126,17 @@ constructor(
                 val doc = Jsoup.parse(html, url)
 
                 // Read metadata before preCleanDocument strips <script> tags, which carry the
-                // JSON-LD block used as the primary source for dates and images.
-                val publishedAt = extractPublishedDate(doc)
-                val imageUrl = extractImageUrl(doc)
+                // JSON-LD block used as the primary source for dates and images. The JSON-LD is
+                // parsed once and feeds both lookups.
+                val jsonLd = extractJsonLdMetadata(doc)
+                val publishedAt = jsonLd.date ?: extractPublishedDate(doc)
+                val imageUrl = jsonLd.image ?: extractImageUrl(doc)
 
                 preCleanDocument(doc)
 
-                val readability4J = Readability4J(url, doc.outerHtml())
+                // The Document overload parses the HTML once; the String overload would serialize
+                // the whole DOM again and re-parse it inside Readability4J.
+                val readability4J = Readability4J(url, doc)
                 val parsedArticle = readability4J.parse()
 
                 if (parsedArticle.content == null) {
@@ -137,8 +192,17 @@ constructor(
         null
     }
 
-    private fun preCleanDocument(doc: org.jsoup.nodes.Document) {
-        // Protect inline SVGs by converting them to img tags with data URIs
+    private fun preCleanDocument(doc: Document) {
+        // Remove junk before converting SVGs: nav/footer/social icons are the bulk of the inline
+        // SVGs on a page, so Base64-encoding them first would be work done on discarded nodes.
+        doc.select(JUNK_SELECTOR).forEach { element ->
+            // Don't remove high-level structural tags even if they match a junk selector
+            if (element.tagName() !in STRUCTURAL_TAGS) {
+                element.remove()
+            }
+        }
+
+        // Protect the surviving inline SVGs by converting them to img tags with data URIs
         // Readability strips <svg> but preserves <img>
         doc.select("svg").forEach { svg ->
             val svgHtml = svg.outerHtml()
@@ -159,78 +223,55 @@ constructor(
 
             svg.replaceWith(img)
         }
-
-        val junkSelectors =
-            listOf(
-                "nav",
-                "footer",
-                "aside",
-                "script",
-                "style",
-                "noscript",
-                "iframe",
-                "form",
-                ".social",
-                ".share",
-                ".ad-",
-                ".banner",
-                ".related",
-                ".recommend",
-                ".comment",
-                "#social",
-                "#share",
-                "#ad-",
-                "#banner",
-                "#related",
-                "#recommend",
-                "#comment",
-                "[class*=social]",
-                "[class*=share]",
-                "[class*=related]",
-                "[class*=recommend]",
-                "[id*=social]",
-                "[id*=share]",
-                "[id*=related]",
-                "[id*=recommend]",
-            )
-        junkSelectors.forEach { selector ->
-            doc.select(selector).forEach { element ->
-                // Don't remove high-level structural tags even if they match a junk selector
-                if (element.tagName() !in listOf("body", "html", "article", "main")) {
-                    element.remove()
-                }
-            }
-        }
     }
 
-    private fun extractPublishedDate(doc: org.jsoup.nodes.Document): String? {
-        // Try JSON-LD first
-        val jsonLdTags = doc.select("script[type=application/ld+json]")
-        for (tag in jsonLdTags) {
-            try {
-                val json = Json.parseToJsonElement(tag.data())
-                val date =
-                    findKeyInJson(json, "datePublished")
-                        ?: findKeyInJson(json, "dateCreated")
-                        ?: findKeyInJson(json, "uploadDate")
-                if (date != null) return date
-            } catch (_: Exception) {
-                // Ignore malformed JSON-LD
-            }
-        }
+    private data class JsonLdMetadata(
+        val date: String? = null,
+        val image: String? = null,
+    )
 
-        // Standard meta tags
+    /** Single pass over the JSON-LD blocks; both the date and the image lookups use the result. */
+    private fun extractJsonLdMetadata(doc: Document): JsonLdMetadata {
+        var date: String? = null
+        var image: String? = null
+        for (tag in doc.select("script[type=application/ld+json]")) {
+            val json = parseJsonLd(tag.data()) ?: continue
+            if (date == null) date = findFirstKeyInJson(json, JSON_LD_DATE_KEYS)
+            if (image == null) image = findFirstKeyInJson(json, JSON_LD_IMAGE_KEYS)
+            if (date != null && image != null) break
+        }
+        return JsonLdMetadata(date, image)
+    }
+
+    private fun parseJsonLd(script: String): JsonElement? = try {
+        Json.parseToJsonElement(script)
+    } catch (_: Exception) {
+        // Ignore malformed JSON-LD
+        null
+    }
+
+    private fun findFirstKeyInJson(
+        element: JsonElement,
+        keys: List<String>,
+    ): String? = try {
+        keys.firstNotNullOfOrNull { key -> findKeyInJson(element, key) }
+    } catch (_: Exception) {
+        // Ignore JSON-LD values that are not a plain string (e.g. a nested image object)
+        null
+    }
+
+    private fun extractPublishedDate(doc: Document): String? {
+        // Meta-tag fallback: the JSON-LD date is read once in downloadArticle.
         return doc.select("meta[property=article:published_time]").attr("content").ifEmpty { null }
             ?: doc.select("meta[name=publish-date]").attr("content").ifEmpty { null }
             ?: doc.select("meta[property=og:pubdate]").attr("content").ifEmpty { null }
             ?: doc.select("meta[name=pubdate]").attr("content").ifEmpty { null }
             ?: doc.select("meta[name=date]").attr("content").ifEmpty { null }
+            // Specific Substack meta tag
             ?: doc.select("meta[property=og:article:published_time]").attr("content").ifEmpty { null }
             ?: doc.select("meta[name=dc.date]").attr("content").ifEmpty { null }
             ?: doc.select("meta[name=dc.date.issued]").attr("content").ifEmpty { null }
             ?: doc.select("meta[name=dcterms.created]").attr("content").ifEmpty { null }
-            // Specific Substack meta tag
-            ?: doc.select("meta[property=og:article:published_time]").attr("content").ifEmpty { null }
             ?: doc.select("time[itemprop=datePublished]").attr("datetime").ifEmpty { null }
             ?: doc
                 .select("time[datetime]")
@@ -239,20 +280,8 @@ constructor(
                 ?.ifEmpty { null }
     }
 
-    private fun extractImageUrl(doc: org.jsoup.nodes.Document): String? {
-        // Try JSON-LD first
-        val jsonLdTags = doc.select("script[type=application/ld+json]")
-        for (tag in jsonLdTags) {
-            try {
-                val json = Json.parseToJsonElement(tag.data())
-                val image =
-                    findKeyInJson(json, "image")
-                        ?: findKeyInJson(json, "thumbnailUrl")
-                if (image != null) return image
-            } catch (_: Exception) {
-            }
-        }
-
+    private fun extractImageUrl(doc: Document): String? {
+        // Meta-tag fallback: the JSON-LD image is read once in downloadArticle.
         return doc.select("meta[property=og:image:secure_url]").attr("content").ifEmpty { null }
             ?: doc.select("meta[property=og:image]").attr("content").ifEmpty { null }
             ?: doc.select("meta[name=twitter:image]").attr("content").ifEmpty { null }
@@ -261,7 +290,7 @@ constructor(
     }
 
     private fun findKeyInJson(
-        element: kotlinx.serialization.json.JsonElement,
+        element: JsonElement,
         key: String,
     ): String? = when (element) {
         is JsonObject -> {

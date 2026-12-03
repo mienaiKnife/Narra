@@ -52,6 +52,7 @@ import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
+import okhttp3.OkHttpClient
 import javax.inject.Singleton
 
 @Module
@@ -59,7 +60,7 @@ import javax.inject.Singleton
 object RepositoryModule {
     @Provides
     @Singleton
-    fun provideRssParser(): RssParser = RssParserBuilder().build()
+    fun provideRssParser(okHttpClient: OkHttpClient): RssParser = RssParserBuilder(callFactory = okHttpClient).build()
 
     @Provides
     @Singleton
