@@ -124,7 +124,7 @@ fun MiniPlayerContent(
                         .background(MaterialTheme.colorScheme.surfaceContainer),
                     contentAlignment = Alignment.Center,
                 ) {
-                    val imageUrl = article.imageUrl ?: article.feedImageUrl ?: UrlUtils.faviconUrl(article.url)
+                    val imageUrl = article.localImageUrl ?: article.imageUrl ?: article.feedImageUrl ?: UrlUtils.faviconUrl(article.url)
                     var isImageLoaded by remember(imageUrl) { mutableStateOf(false) }
 
                     if (!isImageLoaded) {

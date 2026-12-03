@@ -21,6 +21,11 @@ import androidx.room.PrimaryKey
 import com.mienaiknife.narra.domain.models.Article
 import kotlinx.serialization.Serializable
 
+/**
+ * Indices mirror the read paths: favorites are ordered by `createdAt`, feed lists by
+ * `sortTimestamp`. `title` is deliberately not indexed because `searchArticles` filters with a
+ * leading-wildcard `LIKE`, which cannot use an index.
+ */
 @Serializable
 @Entity(
     tableName = "articles",
@@ -28,11 +33,10 @@ import kotlinx.serialization.Serializable
         Index(value = ["isInQueue", "queueOrder", "sortTimestamp"]),
         Index(value = ["isFromFeed", "sortTimestamp"]),
         Index(value = ["isInInbox", "sortTimestamp"]),
-        Index(value = ["isFavorite", "sortTimestamp"]),
-        Index(value = ["feedUrl"]),
+        Index(value = ["isFavorite", "createdAt"]),
+        Index(value = ["feedUrl", "sortTimestamp"]),
         Index(value = ["source", "sortTimestamp"]),
         Index(value = ["url"], unique = true),
-        Index(value = ["title"]),
         Index(value = ["lastPlayedAt"]),
         Index(value = ["finishedAt"]),
     ],
@@ -42,7 +46,6 @@ data class ArticleEntity(
     val title: String,
     val source: String,
     val content: String?,
-    val excerpt: String? = null,
     val imageUrl: String? = null,
     val localImageUrl: String? = null,
     val url: String? = null,

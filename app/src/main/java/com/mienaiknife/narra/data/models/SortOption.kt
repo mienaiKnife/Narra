@@ -15,6 +15,8 @@
  */
 package com.mienaiknife.narra.data.models
 
+import com.mienaiknife.narra.domain.models.Article
+
 enum class SortOption {
     MANUAL,
     DATE_DESC,
@@ -40,4 +42,19 @@ enum class SortOption {
      * Selecting the active option again flips its direction; selecting any other option applies it.
      */
     fun selectedFrom(current: SortOption): SortOption = if (current == this) toggled() else this
+}
+
+/**
+ * Applies [option] to [this] with the comparators the list screens expect. `MANUAL` keeps the
+ * incoming order (the queue's manual order); the date comparators fall back to `0` when descending
+ * and `Long.MAX_VALUE` when ascending so undated items sort last.
+ */
+fun List<Article>.sortedWithOption(option: SortOption): List<Article> = when (option) {
+    SortOption.MANUAL -> this
+    SortOption.DATE_DESC -> sortedByDescending { it.publishedTimestamp ?: 0L }
+    SortOption.DATE_ASC -> sortedBy { it.publishedTimestamp ?: Long.MAX_VALUE }
+    SortOption.TITLE_ASC -> sortedBy { it.title }
+    SortOption.TITLE_DESC -> sortedByDescending { it.title }
+    SortOption.SOURCE_ASC -> sortedBy { it.source }
+    SortOption.SOURCE_DESC -> sortedByDescending { it.source }
 }

@@ -75,11 +75,13 @@ constructor(
             }
             walkToc(book.tableOfContents.tocReferences)
 
-            val coverImageResource = book.coverImage
-            val coverImageUrl =
-                coverImageResource?.let { resource ->
-                    val fileName = "epub_cover_${bookTitle.hashCode()}"
-                    imageDataSource.saveImage(resource.data, fileName)
+            val coverImageData = book.coverImage?.data
+            // Epublib covers have no URL, so the local file is the only source of the artwork. The
+            // name is derived from the bytes: the same cover is stored once no matter how many
+            // books or chapters point at it.
+            val coverLocalPath =
+                coverImageData?.let { data ->
+                    imageDataSource.saveImage(data, ImageFileNames.forContent(data))
                 }
 
             val articles =
@@ -134,7 +136,7 @@ constructor(
                                         title = chapterTitle.trim(),
                                         source = bookTitle,
                                         content = cleanText,
-                                        imageUrl = coverImageUrl,
+                                        localImageUrl = coverLocalPath,
                                         url = "epub://${bookTitle.hashCode()}/$index",
                                         isInQueue = true,
                                         queueOrder = index,

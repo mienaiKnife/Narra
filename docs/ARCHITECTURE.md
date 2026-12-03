@@ -51,6 +51,9 @@ load. The bundled chime is synthesized in-repo; see [ASSETS.md](ASSETS.md).
 Narra uses **Room** for local persistence, ensuring that all articles and settings are available offline.
 
 - **`ArticleEntity`**: Stores article content, metadata, and playback progress (percentage, paragraph index, word offset).
+- **`ArticleSummary`**: The projection list screens read. It carries the same metadata but not the
+  HTML `content`, plus a SQL-computed `hasContent` flag, so queue/inbox/history/feed queries never
+  move article bodies through the cursor window. `getArticleById` is the full row.
 - **`FeedEntity`**: Stores RSS feed subscriptions and sync settings.
 - **`TtsModelEntity`**: Tracks downloaded TTS models and their local file paths.
 

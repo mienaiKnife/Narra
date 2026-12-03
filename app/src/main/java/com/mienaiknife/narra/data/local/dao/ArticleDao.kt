@@ -21,41 +21,60 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
+import com.mienaiknife.narra.data.local.entities.ARTICLE_SUMMARY_COLUMNS
 import com.mienaiknife.narra.data.local.entities.ArticleEntity
+import com.mienaiknife.narra.data.local.entities.ArticleSummary
 import com.mienaiknife.narra.data.local.entities.ArticleWithFeed
 import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface ArticleDao {
-    @Transaction
-    @Query("SELECT * FROM articles WHERE isInQueue = 1 ORDER BY queueOrder ASC, sortTimestamp ASC")
-    fun getQueueArticles(): Flow<List<ArticleWithFeed>>
-
-    @Transaction
     @Query(
-        "SELECT * FROM articles WHERE lastPlayedAt IS NOT NULL OR finishedAt IS NOT NULL ORDER BY COALESCE(lastPlayedAt, finishedAt) DESC",
+        "SELECT $ARTICLE_SUMMARY_COLUMNS FROM articles " +
+            "LEFT JOIN feeds ON articles.feedUrl = feeds.url " +
+            "WHERE articles.isInQueue = 1 ORDER BY articles.queueOrder ASC, articles.sortTimestamp ASC",
     )
-    fun getHistoryArticles(): Flow<List<ArticleWithFeed>>
+    fun getQueueArticles(): Flow<List<ArticleSummary>>
+
+    @Query(
+        "SELECT $ARTICLE_SUMMARY_COLUMNS FROM articles " +
+            "LEFT JOIN feeds ON articles.feedUrl = feeds.url " +
+            "WHERE articles.lastPlayedAt IS NOT NULL OR articles.finishedAt IS NOT NULL " +
+            "ORDER BY COALESCE(articles.lastPlayedAt, articles.finishedAt) DESC",
+    )
+    fun getHistoryArticles(): Flow<List<ArticleSummary>>
 
     @Transaction
     @Query("SELECT * FROM articles ORDER BY sortTimestamp DESC")
     fun getAllArticles(): Flow<List<ArticleWithFeed>>
 
-    @Transaction
-    @Query("SELECT * FROM articles WHERE isInInbox = 1 AND isInQueue = 0 ORDER BY sortTimestamp DESC")
-    fun getInboxArticles(): Flow<List<ArticleWithFeed>>
+    @Query(
+        "SELECT $ARTICLE_SUMMARY_COLUMNS FROM articles " +
+            "LEFT JOIN feeds ON articles.feedUrl = feeds.url " +
+            "WHERE articles.isInInbox = 1 AND articles.isInQueue = 0 ORDER BY articles.sortTimestamp DESC",
+    )
+    fun getInboxArticles(): Flow<List<ArticleSummary>>
 
-    @Transaction
-    @Query("SELECT * FROM articles WHERE isFavorite = 1 ORDER BY createdAt DESC")
-    fun getFavoriteArticles(): Flow<List<ArticleWithFeed>>
+    @Query(
+        "SELECT $ARTICLE_SUMMARY_COLUMNS FROM articles " +
+            "LEFT JOIN feeds ON articles.feedUrl = feeds.url " +
+            "WHERE articles.isFavorite = 1 ORDER BY articles.createdAt DESC",
+    )
+    fun getFavoriteArticles(): Flow<List<ArticleSummary>>
 
-    @Transaction
-    @Query("SELECT * FROM articles WHERE source = :source ORDER BY sortTimestamp DESC")
-    fun getArticlesBySource(source: String): Flow<List<ArticleWithFeed>>
+    @Query(
+        "SELECT $ARTICLE_SUMMARY_COLUMNS FROM articles " +
+            "LEFT JOIN feeds ON articles.feedUrl = feeds.url " +
+            "WHERE articles.source = :source ORDER BY articles.sortTimestamp DESC",
+    )
+    fun getArticlesBySource(source: String): Flow<List<ArticleSummary>>
 
-    @Transaction
-    @Query("SELECT * FROM articles WHERE feedUrl = :feedUrl ORDER BY sortTimestamp DESC")
-    fun getArticlesByFeedUrl(feedUrl: String): Flow<List<ArticleWithFeed>>
+    @Query(
+        "SELECT $ARTICLE_SUMMARY_COLUMNS FROM articles " +
+            "LEFT JOIN feeds ON articles.feedUrl = feeds.url " +
+            "WHERE articles.feedUrl = :feedUrl ORDER BY articles.sortTimestamp DESC",
+    )
+    fun getArticlesByFeedUrl(feedUrl: String): Flow<List<ArticleSummary>>
 
     @Transaction
     @Query("SELECT * FROM articles WHERE title LIKE '%' || :query || '%' OR source LIKE '%' || :query || '%' ORDER BY sortTimestamp DESC")

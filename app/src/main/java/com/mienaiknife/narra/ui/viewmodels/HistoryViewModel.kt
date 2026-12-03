@@ -88,12 +88,12 @@ class HistoryViewModel @Inject constructor(
     fun onPlayPauseClick(article: Article) {
         if (!article.isInQueue) {
             viewModelScope.launch {
-                if (article.content.isEmpty()) {
+                if (!article.hasContent) {
                     _downloadingArticleIds.value += article.id
                 }
                 repository.addToQueue(article.id).onSuccess {
                     val updatedArticle = repository.getArticleById(article.id)
-                    if (updatedArticle != null && updatedArticle.content.isNotEmpty()) {
+                    if (updatedArticle != null && updatedArticle.hasContent) {
                         playbackManager.setCurrentArticle(updatedArticle)
                     }
                 }.onFailure { error ->
@@ -113,7 +113,7 @@ class HistoryViewModel @Inject constructor(
 
     fun addToQueue(article: Article) {
         viewModelScope.launch {
-            if (article.content.isEmpty()) {
+            if (!article.hasContent) {
                 _downloadingArticleIds.value += article.id
             }
             repository.addToQueue(article.id).onFailure { error ->

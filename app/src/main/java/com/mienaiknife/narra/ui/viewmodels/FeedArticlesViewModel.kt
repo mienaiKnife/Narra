@@ -21,6 +21,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.navigation.toRoute
 import com.mienaiknife.narra.NavDestination
 import com.mienaiknife.narra.data.models.SortOption
+import com.mienaiknife.narra.data.models.sortedWithOption
 import com.mienaiknife.narra.domain.models.Article
 import com.mienaiknife.narra.domain.repository.ArticleRepository
 import com.mienaiknife.narra.domain.repository.FeedRepository
@@ -86,15 +87,7 @@ class FeedArticlesViewModel @Inject constructor(
         val currentFeedTitle = data.articles.firstOrNull()?.source ?: initialFeedTitle
 
         val filteredArticles = if (data.showPlayed) data.articles else data.articles.filter { (it.progress ?: 0f) < 1f }
-        val sortedArticles = when (data.sort) {
-            SortOption.MANUAL -> filteredArticles
-            SortOption.DATE_DESC -> filteredArticles.sortedByDescending { it.publishedTimestamp ?: 0L }
-            SortOption.DATE_ASC -> filteredArticles.sortedBy { it.publishedTimestamp ?: Long.MAX_VALUE }
-            SortOption.TITLE_ASC -> filteredArticles.sortedBy { it.title }
-            SortOption.TITLE_DESC -> filteredArticles.sortedByDescending { it.title }
-            SortOption.SOURCE_ASC -> filteredArticles.sortedBy { it.source }
-            SortOption.SOURCE_DESC -> filteredArticles.sortedByDescending { it.source }
-        }
+        val sortedArticles = filteredArticles.sortedWithOption(data.sort)
         FeedArticlesUiState(
             articles = sortedArticles,
             isLoading = false,
@@ -131,7 +124,7 @@ class FeedArticlesViewModel @Inject constructor(
 
     fun addToQueue(article: Article) {
         viewModelScope.launch {
-            if (article.content.isEmpty()) {
+            if (!article.hasContent) {
                 _downloadingArticleIds.value += article.id
             }
             repository.addToQueue(article.id).onFailure { error ->

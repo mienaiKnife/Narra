@@ -18,7 +18,7 @@ package com.mienaiknife.narra.data.repositories
 import com.mienaiknife.narra.data.local.ImageDataSource
 import com.mienaiknife.narra.data.local.dao.ArticleDao
 import com.mienaiknife.narra.data.local.entities.ArticleEntity
-import com.mienaiknife.narra.data.local.entities.ArticleWithFeed
+import com.mienaiknife.narra.data.local.entities.ArticleSummary
 import com.mienaiknife.narra.data.remote.WebDataSource
 import com.mienaiknife.narra.data.settings.DownloadSettingsManager
 import com.mienaiknife.narra.ui.utils.NetworkMonitor
@@ -142,10 +142,41 @@ class ArticleRepositoryImplTest {
         verify(articleDao, never()).updateArticles(any())
     }
 
-    private fun queueEntities(): List<ArticleWithFeed> = listOf(
-        ArticleWithFeed(article = article("a", queueOrder = 0), feed = null),
-        ArticleWithFeed(article = article("b", queueOrder = 1), feed = null),
-        ArticleWithFeed(article = article("c", queueOrder = 2), feed = null),
+    private fun queueEntities(): List<ArticleSummary> = listOf(
+        articleSummary("a", queueOrder = 0),
+        articleSummary("b", queueOrder = 1),
+        articleSummary("c", queueOrder = 2),
+    )
+
+    private fun articleSummary(
+        id: String,
+        queueOrder: Int = 0,
+    ): ArticleSummary = ArticleSummary(
+        id = id,
+        title = id,
+        source = "test",
+        imageUrl = null,
+        localImageUrl = null,
+        url = null,
+        progress = 0f,
+        currentParagraphIndex = 0,
+        currentWordOffset = 0,
+        isFavorite = false,
+        isFromFeed = false,
+        isInInbox = false,
+        isInQueue = true,
+        queueOrder = queueOrder,
+        publishedAt = null,
+        publishedTimestamp = null,
+        feedUrl = null,
+        duration = null,
+        finishedAt = null,
+        lastPlayedAt = null,
+        createdAt = 0L,
+        sortTimestamp = 0L,
+        hasContent = true,
+        feedImageUrl = null,
+        feedTitle = null,
     )
 
     private fun article(

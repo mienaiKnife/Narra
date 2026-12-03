@@ -37,4 +37,10 @@ data class Article(
     val publishedTimestamp: Long? = null,
     val duration: Long? = null,
     val lastPlayedAt: Long? = null,
+    /**
+     * Whether the full body is available locally. A list query returns a lightweight summary with
+     * an empty [content], so callers must use this flag instead of inspecting [content] to decide
+     * whether the article still needs downloading.
+     */
+    val hasContent: Boolean = content.isNotEmpty(),
 )

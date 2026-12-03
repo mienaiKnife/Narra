@@ -18,7 +18,10 @@ package com.mienaiknife.narra.data.local.backup
 import com.mienaiknife.narra.data.local.entities.ArticleEntity
 import com.mienaiknife.narra.data.local.entities.FeedEntity
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Test
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 
 class BackupPayloadTest {
     @Test
@@ -50,6 +53,25 @@ class BackupPayloadTest {
         val restored = BackupPayload.decode(BackupPayload.encode(payload))
 
         assertEquals(payload, restored)
+    }
+
+    @Test
+    fun `stream encoding is compact and round trips`() {
+        val payload =
+            BackupPayload(
+                exportedAt = 456L,
+                feeds = listOf(FeedEntity(url = "https://example.com/rss", title = "Example")),
+                articles = listOf(ArticleEntity(id = "a1", title = "Article", source = "Example", content = "body")),
+            )
+
+        val streamed = ByteArrayOutputStream()
+        BackupPayload.encode(payload, streamed)
+        val encoded = streamed.toString(Charsets.UTF_8)
+
+        assertFalse("compact output must not be pretty-printed", encoded.contains('\n'))
+        assertEquals(payload, BackupPayload.decode(ByteArrayInputStream(encoded.toByteArray())))
+        assertEquals(payload, BackupPayload.decode(encoded))
+        assertEquals(BackupPayload.encode(payload), encoded)
     }
 
     @Test

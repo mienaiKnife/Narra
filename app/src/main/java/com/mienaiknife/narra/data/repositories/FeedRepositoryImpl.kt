@@ -16,6 +16,7 @@
 package com.mienaiknife.narra.data.repositories
 
 import com.mienaiknife.narra.data.local.ImageDataSource
+import com.mienaiknife.narra.data.local.ImageFileNames
 import com.mienaiknife.narra.data.local.dao.ArticleDao
 import com.mienaiknife.narra.data.local.dao.FeedDao
 import com.mienaiknife.narra.data.local.entities.ArticleEntity
@@ -72,6 +73,7 @@ class FeedRepositoryImpl @Inject constructor(
     override suspend fun deleteFeed(url: String) = withContext(Dispatchers.IO) {
         articleDao.deleteArticlesByFeedUrlFromInbox(url)
         feedDao.deleteFeedByUrl(url)
+        pruneOrphanedImages()
     }
 
     override suspend fun refreshFeeds(): Result<Unit> = withContext(Dispatchers.IO) {
@@ -144,7 +146,18 @@ class FeedRepositoryImpl @Inject constructor(
                 articleDao.getArticlesByUrls(urls).associateBy { it.url }
             }
 
-        val localImages = downloadFeedImages(sortedArticles, existingByUrl)
+        // Only fetch thumbnails for articles that can actually be shown. Articles past the initial
+        // limit are stored without a thumbnail (and never enter the Inbox or Queue), so downloading
+        // their images would be wasted network and storage. Repeats of a URL are fetched once.
+        val seenImageUrls = mutableSetOf<String?>()
+        val articlesNeedingImages = mutableListOf<Article>()
+        for ((index, article) in sortedArticles.withIndex()) {
+            if (!seenImageUrls.add(article.url)) continue
+            if (isFirstImport && index >= inboxLimit) continue
+            articlesNeedingImages += article
+        }
+
+        val localImages = downloadFeedImages(articlesNeedingImages, existingByUrl)
 
         val seenUrls = mutableSetOf<String?>()
         for ((index, article) in sortedArticles.withIndex()) {
@@ -163,7 +176,6 @@ class FeedRepositoryImpl @Inject constructor(
                             title = article.title,
                             source = updatedTitle ?: article.source,
                             content = null,
-                            excerpt = article.publishedAt,
                             imageUrl = article.imageUrl,
                             localImageUrl = downloadedImage,
                             url = article.url,
@@ -205,24 +217,45 @@ class FeedRepositoryImpl @Inject constructor(
         articles: List<Article>,
         existingByUrl: Map<String?, ArticleEntity>,
     ): Map<String, String> {
-        val requiringImages =
-            articles.filter { article ->
-                !article.imageUrl.isNullOrBlank() && existingByUrl[article.url]?.localImageUrl == null
-            }
-        if (requiringImages.isEmpty()) return emptyMap()
+        // The name is derived from the URL, so items that share a banner (or the same item on every
+        // refresh) reuse one file instead of storing a copy each time.
+        val requests =
+            articles
+                .filter { article ->
+                    !article.imageUrl.isNullOrBlank() && existingByUrl[article.url]?.localImageUrl == null
+                }
+                .mapNotNull { article ->
+                    article.imageUrl?.let { imageUrl -> article.id to imageUrl }
+                }
+        if (requests.isEmpty()) return emptyMap()
+
+        // One download per distinct file name: two items can share a banner, and the file name is
+        // derived from the URL, so they must not race to write the same path.
+        val imageUrlByFileName =
+            requests
+                .map { (_, url) -> url }
+                .distinct()
+                .associateBy { url -> ImageFileNames.forUrl(url) }
 
         return coroutineScope {
             val semaphore = Semaphore(MAX_CONCURRENT_IMAGE_DOWNLOADS)
-            requiringImages
-                .map { article ->
-                    async(Dispatchers.IO) {
-                        semaphore.withPermit {
-                            val fileName = "feed_${article.id.hashCode()}_${System.currentTimeMillis()}"
-                            article.id to imageDataSource.downloadAndSaveImage(article.imageUrl!!, fileName)
+            val downloadedByFileName =
+                imageUrlByFileName
+                    .map { (fileName, url) ->
+                        async(Dispatchers.IO) {
+                            semaphore.withPermit {
+                                fileName to imageDataSource.downloadAndSaveImage(url, fileName)
+                            }
                         }
-                    }
-                }.awaitAll()
-                .mapNotNull { (id, path) -> path?.let { id to it } }
+                    }.awaitAll()
+                    .mapNotNull { (fileName, path) -> path?.let { fileName to it } }
+                    .toMap()
+
+            requests
+                .mapNotNull { (id, url) ->
+                    val path = downloadedByFileName[ImageFileNames.forUrl(url)]
+                    path?.let { id to it }
+                }
                 .toMap()
         }
     }
@@ -234,6 +267,12 @@ class FeedRepositoryImpl @Inject constructor(
     override suspend fun deleteAllFeeds() {
         feedDao.deleteAllFeeds()
         articleDao.deleteAllArticlesFromFeeds()
+        pruneOrphanedImages()
+    }
+
+    /** Reclaims thumbnails no remaining article points at, mirroring `ArticleRepositoryImpl`. */
+    private suspend fun pruneOrphanedImages() {
+        imageDataSource.pruneUnreferenced(articleDao.getAllLocalImageUrls().toSet())
     }
 
     private suspend fun checkConnection(): Result<Unit> {

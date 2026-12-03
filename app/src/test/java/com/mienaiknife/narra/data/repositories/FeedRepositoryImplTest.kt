@@ -121,11 +121,13 @@ class FeedRepositoryImplTest {
     fun `deleteFeed removes inbox articles by feed URL instead of title`() = runTest {
         whenever(articleDao.deleteArticlesByFeedUrlFromInbox(any())).thenReturn(Unit)
         whenever(feedDao.deleteFeedByUrl(any())).thenReturn(Unit)
+        whenever(articleDao.getAllLocalImageUrls()).thenReturn(emptyList())
 
         repository.deleteFeed("https://example.com/feed.xml")
 
         verify(articleDao).deleteArticlesByFeedUrlFromInbox("https://example.com/feed.xml")
         verify(feedDao).deleteFeedByUrl("https://example.com/feed.xml")
+        verify(imageDataSource).pruneUnreferenced(emptySet())
         verify(feedDao, never()).getFeedByUrl(any())
     }
 
@@ -226,6 +228,52 @@ class FeedRepositoryImplTest {
 
         verify(articleDao, times(1)).insertArticle(any())
         verify(notificationHelper, times(1)).showNewArticleNotification(eq(feed), any())
+    }
+
+    @Test
+    fun `first import only downloads images for the articles it will show`() = runTest {
+        val feed = FeedEntity(url = "feed", title = "Feed")
+        val articles = (1..3).map { index ->
+            article("a$index", "u$index").copy(imageUrl = "https://example.com/image-$index.jpg")
+        }
+        whenever(feedDao.getAllFeeds()).thenReturn(flowOf(listOf(feed)))
+        whenever(remoteFeedDataSource.fetchArticles(feed)).thenReturn(
+            Result.success(RemoteFeedDataSource.FetchArticlesResult(articles = articles, feedTitle = "Feed")),
+        )
+        whenever(downloadSettingsManager.inboxInitialLimit).thenReturn(flowOf("2"))
+        whenever(articleDao.getArticleCountByFeedUrl("feed")).thenReturn(0)
+        whenever(articleDao.getArticlesByUrls(any())).thenReturn(emptyList())
+        whenever(imageDataSource.downloadAndSaveImage(any(), any())).thenReturn("/images/thumb.webp")
+
+        repository.refreshFeeds()
+
+        // The third article is old-on-first-import and never reaches the Inbox, so its image is
+        // not worth downloading.
+        verify(imageDataSource, times(2)).downloadAndSaveImage(any(), any())
+    }
+
+    @Test
+    fun `feed items sharing an image download it only once`() = runTest {
+        val feed = FeedEntity(url = "feed", title = "Feed")
+        val shared = "https://example.com/site-banner.jpg"
+        val articles =
+            listOf(
+                article("a1", "u1").copy(imageUrl = shared),
+                article("a2", "u2").copy(imageUrl = shared),
+            )
+        whenever(feedDao.getAllFeeds()).thenReturn(flowOf(listOf(feed)))
+        whenever(remoteFeedDataSource.fetchArticles(feed)).thenReturn(
+            Result.success(RemoteFeedDataSource.FetchArticlesResult(articles = articles, feedTitle = "Feed")),
+        )
+        whenever(downloadSettingsManager.inboxInitialLimit).thenReturn(flowOf("5"))
+        whenever(articleDao.getArticleCountByFeedUrl("feed")).thenReturn(1)
+        whenever(articleDao.getArticlesByUrls(any())).thenReturn(emptyList())
+        whenever(imageDataSource.downloadAndSaveImage(any(), any())).thenReturn("/images/banner.webp")
+
+        repository.refreshFeeds()
+
+        verify(imageDataSource, times(1)).downloadAndSaveImage(eq(shared), any())
+        verify(articleDao, times(2)).insertArticle(any())
     }
 
     private fun article(

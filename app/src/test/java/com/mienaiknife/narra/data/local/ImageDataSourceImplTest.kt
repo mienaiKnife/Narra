@@ -18,6 +18,7 @@ package com.mienaiknife.narra.data.local
 import android.content.Context
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -44,11 +45,20 @@ class ImageDataSourceImplTest {
 
     @Test
     fun `saveImage uses the sniffed extension instead of the requested one`() = runTest {
-        val png = dataSource.saveImage(pngBytes(), "cover.png")
-        val jpeg = dataSource.saveImage(jpegBytes(), "cover.png")
+        val png = dataSource.saveImage(pngBytes(), "cover-png.jpg")
+        val jpeg = dataSource.saveImage(jpegBytes(), "cover-jpeg.png")
 
         assertTrue("PNG should be saved as .png: $png", png!!.endsWith(".png"))
         assertTrue("JPEG should be saved as .jpg: $jpeg", jpeg!!.endsWith(".jpg"))
+    }
+
+    @Test
+    fun `saveImage reuses an existing file with the same name`() = runTest {
+        val first = dataSource.saveImage(pngBytes(), "img_same")
+        val second = dataSource.saveImage(pngBytes(), "img_same")
+
+        assertEquals(first, second)
+        assertEquals(1, File(tempFolder.root, "images").listFiles()?.size)
     }
 
     @Test

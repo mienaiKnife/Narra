@@ -144,6 +144,85 @@ class DatabaseMigrationTest {
 
     @Test
     @Throws(IOException::class)
+    fun migrate19To20() {
+        helper.createDatabase(TEST_DB, 19).apply {
+            execSQL(
+                "INSERT INTO articles (id, title, source, content, excerpt, imageUrl, localImageUrl, url, " +
+                    "progress, currentParagraphIndex, currentWordOffset, isFavorite, isFromFeed, isInInbox, " +
+                    "isInQueue, queueOrder, publishedAt, publishedTimestamp, feedUrl, duration, finishedAt, " +
+                    "lastPlayedAt, createdAt, sortTimestamp) " +
+                    "VALUES ('1', 'Survives', 'Example Feed', '<p>Hello</p>', 'ignored excerpt', " +
+                    "'https://example.com/cover.png', '/images/cover.png', 'https://example.com/article', " +
+                    "0.42, 3, 7, 1, 1, 1, 1, 4, '2025-01-02T03:04:05Z', 1735787045000, " +
+                    "'https://example.com/feed', 60000, 111, 222, 100, 1735787045000)",
+            )
+            // Imported EPUB chapters used to keep their on-disk cover in `imageUrl`; the migration
+            // has to move it to `localImageUrl` or the orphaned-image prune deletes the file.
+            execSQL(
+                "INSERT INTO articles (id, title, source, content, excerpt, imageUrl, localImageUrl, url, " +
+                    "progress, currentParagraphIndex, currentWordOffset, isFavorite, isFromFeed, isInInbox, " +
+                    "isInQueue, queueOrder, publishedAt, publishedTimestamp, feedUrl, duration, finishedAt, " +
+                    "lastPlayedAt, createdAt, sortTimestamp) " +
+                    "VALUES ('2', 'Chapter 1', 'A Book', '<p>Body</p>', NULL, " +
+                    "'/images/epub_cover_1.jpg', NULL, 'epub://12345/0', " +
+                    "0.0, 0, 0, 0, 0, 0, 1, 0, NULL, NULL, NULL, NULL, NULL, NULL, 100, 100)",
+            )
+            close()
+        }
+
+        helper.runMigrationsAndValidate(TEST_DB, 20, true, DatabaseModule.migration19to20).apply {
+            val cursor = query(
+                "SELECT content, progress, currentParagraphIndex, currentWordOffset, isFavorite, isFromFeed, " +
+                    "isInInbox, isInQueue, queueOrder, imageUrl, localImageUrl, url, publishedAt, " +
+                    "publishedTimestamp, feedUrl, duration, finishedAt, lastPlayedAt, createdAt, sortTimestamp " +
+                    "FROM articles WHERE id = '1'",
+            )
+            assertTrue("Article row should survive the migration", cursor.moveToFirst())
+            assertEquals("HTML content must survive", "<p>Hello</p>", cursor.getString(0))
+            assertEquals("Progress must survive", 0.42f, cursor.getFloat(1), 0.0001f)
+            assertEquals("Paragraph index must survive", 3, cursor.getInt(2))
+            assertEquals("Word offset must survive", 7, cursor.getInt(3))
+            assertEquals("Favorite flag must survive", 1, cursor.getInt(4))
+            assertEquals("Feed flag must survive", 1, cursor.getInt(5))
+            assertEquals("Inbox flag must survive", 1, cursor.getInt(6))
+            assertEquals("Queue flag must survive", 1, cursor.getInt(7))
+            assertEquals("Queue order must survive", 4, cursor.getInt(8))
+            assertEquals("https://example.com/cover.png", cursor.getString(9))
+            assertEquals("/images/cover.png", cursor.getString(10))
+            assertEquals("https://example.com/article", cursor.getString(11))
+            assertEquals("2025-01-02T03:04:05Z", cursor.getString(12))
+            assertEquals(1735787045000L, cursor.getLong(13))
+            assertEquals("https://example.com/feed", cursor.getString(14))
+            assertEquals(60000L, cursor.getLong(15))
+            assertEquals("Finished timestamp must survive", 111L, cursor.getLong(16))
+            assertEquals("Last played timestamp must survive", 222L, cursor.getLong(17))
+            assertEquals(100L, cursor.getLong(18))
+            assertEquals(1735787045000L, cursor.getLong(19))
+            cursor.close()
+
+            val columns = query("PRAGMA table_info(articles)")
+            var hasExcerpt = false
+            while (columns.moveToNext()) {
+                if (columns.getString(columns.getColumnIndex("name")) == "excerpt") {
+                    hasExcerpt = true
+                    break
+                }
+            }
+            columns.close()
+            assertFalse("The unused excerpt column must be dropped", hasExcerpt)
+
+            // The EPUB cover used to live in `imageUrl`; it must now be on `localImageUrl` with
+            // `imageUrl` cleared, or pruning would delete the file from disk.
+            val epubCursor = query("SELECT imageUrl, localImageUrl FROM articles WHERE id = '2'")
+            assertTrue("EPUB row should survive the migration", epubCursor.moveToFirst())
+            assertTrue("imageUrl must be cleared for imported books", epubCursor.isNull(0))
+            assertEquals("/images/epub_cover_1.jpg", epubCursor.getString(1))
+            epubCursor.close()
+        }
+    }
+
+    @Test
+    @Throws(IOException::class)
     fun migrate16To19() {
         helper.createDatabase(TEST_DB, 16).apply {
             execSQL(

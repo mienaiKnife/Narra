@@ -26,7 +26,7 @@ import com.mienaiknife.narra.data.local.entities.TtsModelEntity
 
 @Database(
     entities = [ArticleEntity::class, FeedEntity::class, TtsModelEntity::class],
-    version = 19,
+    version = 20,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {

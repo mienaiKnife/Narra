@@ -18,6 +18,7 @@ package com.mienaiknife.narra.ui.viewmodels
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mienaiknife.narra.data.models.SortOption
+import com.mienaiknife.narra.data.models.sortedWithOption
 import com.mienaiknife.narra.domain.models.Article
 import com.mienaiknife.narra.domain.repository.ArticleRepository
 import com.mienaiknife.narra.domain.repository.FeedRepository
@@ -73,15 +74,7 @@ class QueueViewModel @Inject constructor(
         val (currentArticle, isPlaying, speed) = playback
 
         val sortedArticles = if (keep) {
-            when (sort) {
-                SortOption.MANUAL -> articles
-                SortOption.DATE_DESC -> articles.sortedByDescending { it.publishedTimestamp ?: 0L }
-                SortOption.DATE_ASC -> articles.sortedBy { it.publishedTimestamp ?: Long.MAX_VALUE }
-                SortOption.TITLE_ASC -> articles.sortedBy { it.title }
-                SortOption.TITLE_DESC -> articles.sortedByDescending { it.title }
-                SortOption.SOURCE_ASC -> articles.sortedBy { it.source }
-                SortOption.SOURCE_DESC -> articles.sortedByDescending { it.source }
-            }
+            articles.sortedWithOption(sort)
         } else {
             articles
         }
@@ -129,15 +122,7 @@ class QueueViewModel @Inject constructor(
 
     private suspend fun applyOneTimeSort(option: SortOption) {
         val currentArticles = repository.getQueueArticles().first()
-        val sortedArticles = when (option) {
-            SortOption.DATE_DESC -> currentArticles.sortedByDescending { it.publishedTimestamp ?: 0L }
-            SortOption.DATE_ASC -> currentArticles.sortedBy { it.publishedTimestamp ?: Long.MAX_VALUE }
-            SortOption.TITLE_ASC -> currentArticles.sortedBy { it.title }
-            SortOption.TITLE_DESC -> currentArticles.sortedByDescending { it.title }
-            SortOption.SOURCE_ASC -> currentArticles.sortedBy { it.source }
-            SortOption.SOURCE_DESC -> currentArticles.sortedByDescending { it.source }
-            SortOption.MANUAL -> currentArticles
-        }
+        val sortedArticles = currentArticles.sortedWithOption(option)
 
         // Apply this order to the database
         repository.updateQueueOrder(sortedArticles.map { it.id })

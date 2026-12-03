@@ -55,8 +55,8 @@ class ImportExportRepositoryImpl @Inject constructor(
                     title = article.title,
                     source = article.source,
                     content = article.content,
-                    excerpt = article.publishedAt,
                     imageUrl = article.imageUrl,
+                    localImageUrl = article.localImageUrl,
                     url = article.url,
                     feedUrl = null,
                     duration = DateUtils.estimateReadingTimeMs(article.content),
@@ -100,7 +100,11 @@ class ImportExportRepositoryImpl @Inject constructor(
                     feeds = feedDao.getAllFeeds().first(),
                     articles = articleDao.getAllArticleEntities(),
                 )
-            outputStream.bufferedWriter().use { it.write(BackupPayload.encode(payload)) }
+            // Streams straight into the destination instead of materialising the whole library as
+            // one String (2-3x the heap for a large backup).
+            outputStream.buffered().use { output ->
+                BackupPayload.encode(payload, output)
+            }
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(NarraError.Unknown(e))
@@ -109,7 +113,7 @@ class ImportExportRepositoryImpl @Inject constructor(
 
     override suspend fun restoreDatabase(inputStream: InputStream): Result<Unit> = withContext(Dispatchers.IO) {
         try {
-            val payload = BackupPayload.decode(inputStream.bufferedReader().use { it.readText() })
+            val payload = inputStream.buffered().use { input -> BackupPayload.decode(input) }
             appDatabase.withTransaction {
                 articleDao.deleteAllArticles()
                 feedDao.deleteAllFeeds()

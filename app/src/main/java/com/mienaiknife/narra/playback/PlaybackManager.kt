@@ -337,8 +337,23 @@ class PlaybackManager @Inject constructor(
             _currentWordRange.value = article.currentWordOffset.let { it until it + 1 } // Placeholder until TtsPlayer refines it
 
             transitionJob = scope.launch {
+                // List queries return lightweight articles without the HTML body, so resolve it
+                // before parsing. Room dispatches suspend queries to its own executor, keeping
+                // the main thread free while the content is read.
+                val playableArticle =
+                    if (article.content.isEmpty()) {
+                        withContext(Dispatchers.IO) { repository.getArticleById(article.id) }
+                            ?: article
+                    } else {
+                        article
+                    }
+                if (playableArticle.content.isNotEmpty()) {
+                    // Keep the full article so restarts and the reader have the body available.
+                    _currentArticle.value = playableArticle
+                }
+
                 val actualBlocks = withContext(Dispatchers.Default) {
-                    blocks ?: HtmlParser.parse(article.content, article.url)
+                    blocks ?: HtmlParser.parse(playableArticle.content, playableArticle.url)
                 }
 
                 val readAltText = settingsManager.readAltText.first()
@@ -350,7 +365,7 @@ class PlaybackManager @Inject constructor(
 
                 if (isAutomatic && playWhenReady) {
                     // Set up player state BEFORE starting the service to ensure Media3 has metadata immediately
-                    ttsPlayer.speak(article, ttsSpeakables, playWhenReady = false)
+                    ttsPlayer.speak(playableArticle, ttsSpeakables, playWhenReady = false)
                     startPlaybackService()
 
                     val playChimeAndTitle = settingsManager.playChimeAndTitle.first()
@@ -368,7 +383,7 @@ class PlaybackManager @Inject constructor(
                             val currentSpeed = _playbackSpeed.value
                             if (currentSpeed != 1.0f) ttsPlayer.setPlaybackSpeed(1.0f)
 
-                            ttsPlayer.speakAnnouncement(context.getString(R.string.reader_now_playing, article.title))
+                            ttsPlayer.speakAnnouncement(context.getString(R.string.reader_now_playing, playableArticle.title))
 
                             // Wait for the announcement to start and then finish
                             // Increased timeout to 10s for slow TTS engines
@@ -398,10 +413,10 @@ class PlaybackManager @Inject constructor(
                     ttsPlayer.play()
                 } else {
                     if (playWhenReady) {
-                        ttsPlayer.speak(article, ttsSpeakables, playWhenReady = true)
+                        ttsPlayer.speak(playableArticle, ttsSpeakables, playWhenReady = true)
                         startPlaybackService()
                     } else {
-                        ttsPlayer.speak(article, ttsSpeakables, playWhenReady = false)
+                        ttsPlayer.speak(playableArticle, ttsSpeakables, playWhenReady = false)
                     }
                 }
             }
@@ -499,8 +514,16 @@ class PlaybackManager @Inject constructor(
 
     private fun restartCurrentArticle(article: Article) {
         scope.launch {
+            // The current article can still be a contentless list summary (for example when a
+            // restart happens before the first transition finished loading the body).
+            val playableArticle =
+                if (article.content.isEmpty()) {
+                    withContext(Dispatchers.IO) { repository.getArticleById(article.id) } ?: article
+                } else {
+                    article
+                }
             val blocks = withContext(Dispatchers.Default) {
-                HtmlParser.parse(article.content, article.url)
+                HtmlParser.parse(playableArticle.content, playableArticle.url)
             }
 
             val readAltText = settingsManager.readAltText.first()
@@ -511,7 +534,7 @@ class PlaybackManager @Inject constructor(
             }
             repository.updateArticleProgress(article.id, 0f, 0, 0)
             ttsPlayer.speak(
-                article.copy(
+                playableArticle.copy(
                     currentParagraphIndex = 0,
                     currentWordOffset = 0,
                     progress = 0f,

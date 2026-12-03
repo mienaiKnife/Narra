@@ -123,6 +123,12 @@ class ArticleRepositoryImpl @Inject constructor(
         articleDao.clearQueue()
     }
 
+    /**
+     * Deleting rows or nulling their `content` only moves pages to SQLite's freelist; the file on
+     * disk does not shrink. Reclaiming them needs `PRAGMA auto_vacuum = INCREMENTAL` (plus a
+     * one-time full `VACUUM` for existing databases), which is a follow-up rather than something to
+     * risk on these paths — without it an incremental vacuum is a no-op.
+     */
     private suspend fun pruneOrphanedImages() {
         imageDataSource.pruneUnreferenced(articleDao.getAllLocalImageUrls().toSet())
     }
@@ -169,7 +175,7 @@ class ArticleRepositoryImpl @Inject constructor(
     }
 
     override suspend fun reorderQueue(fromIndex: Int, toIndex: Int) = withContext(Dispatchers.IO) {
-        val currentQueue = articleDao.getQueueArticles().first().map { it.article }.sortedBy { it.queueOrder }
+        val currentQueue = articleDao.getQueueArticles().first().sortedBy { it.queueOrder }
 
         if (fromIndex !in currentQueue.indices || toIndex !in currentQueue.indices) return@withContext
 
@@ -185,9 +191,9 @@ class ArticleRepositoryImpl @Inject constructor(
     override suspend fun updateQueueOrder(articleIds: List<String>) = withContext(Dispatchers.IO) {
         val orderById = articleIds.withIndex().associate { (index, id) -> id to index }
         val orders =
-            articleDao.getQueueArticles().first().mapNotNull { wrap ->
-                val newOrder = orderById[wrap.article.id] ?: return@mapNotNull null
-                (wrap.article.id to newOrder).takeIf { wrap.article.queueOrder != newOrder }
+            articleDao.getQueueArticles().first().mapNotNull { article ->
+                val newOrder = orderById[article.id] ?: return@mapNotNull null
+                (article.id to newOrder).takeIf { article.queueOrder != newOrder }
             }
 
         articleDao.updateQueueOrders(orders)
@@ -231,7 +237,6 @@ class ArticleRepositoryImpl @Inject constructor(
                 source = existingArticle?.source?.takeIf { existingArticle.isFromFeed || !UrlUtils.isUrlOrDomainLike(it) }
                     ?: remoteArticle.source,
                 content = remoteArticle.content,
-                excerpt = remoteArticle.publishedAt ?: existingArticle?.publishedAt,
                 imageUrl = remoteArticle.imageUrl ?: existingArticle?.imageUrl,
                 localImageUrl = localImageUrl ?: existingArticle?.localImageUrl,
                 url = url,
