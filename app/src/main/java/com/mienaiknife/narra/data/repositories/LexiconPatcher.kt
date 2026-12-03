@@ -43,6 +43,9 @@ internal object LexiconPatcher {
     private const val MARKER_PREFIX = "# Narra lexicon supplement v"
     private const val KEY_SEPARATOR = "||"
 
+    /** Everything below this is ASCII, where NFC is the identity transform. */
+    private const val ASCII_LIMIT = 0x80
+
     /** File name of the merged copy: `lexicon-en-us.txt` -> `lexicon-en-us.narra.txt`. */
     fun mergedFileFor(base: File): File = File(base.parentFile, base.name.removeSuffix(".txt") + ".narra.txt")
 
@@ -186,9 +189,16 @@ internal object LexiconPatcher {
     /**
      * Matches the native lexicon loader's key transform (`NormalizeLexiconKey`): NFC, lowercase,
      * NFC. Punctuation is kept, because the base stores entries such as `mr.` with it.
+     *
+     * The base lexicon is well over 99% ASCII, where NFC is the identity transform and lowercasing
+     * only maps `A`-`Z`, so those lines skip both [Normalizer] passes without changing the key.
      */
     internal fun normalizeKey(raw: String): String {
-        val nfc = Normalizer.normalize(raw.trim(), Normalizer.Form.NFC)
+        val trimmed = raw.trim()
+        if (trimmed.all { it.code < ASCII_LIMIT }) {
+            return trimmed.lowercase(Locale.ROOT)
+        }
+        val nfc = Normalizer.normalize(trimmed, Normalizer.Form.NFC)
         return Normalizer.normalize(nfc.lowercase(Locale.ROOT), Normalizer.Form.NFC)
     }
 }
