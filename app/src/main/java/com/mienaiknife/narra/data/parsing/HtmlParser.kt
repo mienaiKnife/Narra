@@ -27,6 +27,16 @@ import org.jsoup.nodes.TextNode
 object HtmlParser {
     private data class ListContext(val type: String, var index: Int = 0)
 
+    /** Matches a blank line between paragraphs. Precompiled: it is applied to every block. */
+    private val PARAGRAPH_BREAK_REGEX = Regex("\\n\\s*\\n+")
+
+    /** Matches a run of whitespace. Precompiled: it is applied to every text node. */
+    private val WHITESPACE_REGEX = Regex("\\s+")
+
+    /** Block-level tags that make their ancestor recurse instead of emitting one block. */
+    private val NESTED_BLOCK_TAGS =
+        setOf("p", "li", "div", "blockquote", "img", "svg", "table", "ul", "ol", "hr")
+
     fun parse(
         html: String,
         baseUrl: String? = null,
@@ -58,15 +68,18 @@ object HtmlParser {
             if (currentInlineNodes.isEmpty()) return
             val richText =
                 RichTextBuilder().apply {
-                    pendingListPrefix?.let { append(it) }
-                    pendingListPrefix = null
                     currentInlineNodes.forEach { traverse(it, this) }
-                }.build()
-            val trimmed = richText.trim()
-            if (!trimmed.isBlank()) {
-                addBlocks(trimmed, blocks)
-            }
+                }.build().trim()
             currentInlineNodes.clear()
+            // Whitespace between `<li>` and its nested block (pretty-printed HTML) is a text node
+            // too. It must not consume the marker: that would flush a bare "•"/"2." paragraph,
+            // which the reader shows as a stray line and the engine speaks as a one-word sentence.
+            if (richText.isBlank()) return
+            val prefixed = pendingListPrefix?.let { prefix ->
+                pendingListPrefix = null
+                withPrefix(prefix, richText)
+            } ?: richText
+            addBlocks(prefixed, blocks)
         }
 
         /**
@@ -78,10 +91,12 @@ object HtmlParser {
         fun parseElementWithPrefix(element: Element): RichText {
             val prefix = pendingListPrefix
             pendingListPrefix = null
-            return RichTextBuilder().apply {
-                prefix?.let { append(it) }
+            val richText = RichTextBuilder().apply {
                 traverse(element, this)
             }.build().trim()
+            // An item that held only media keeps no marker; it must never leak into the next item.
+            if (richText.isBlank()) return richText
+            return prefix?.let { withPrefix(it, richText) } ?: richText
         }
 
         fun walk(
@@ -137,7 +152,7 @@ object HtmlParser {
                             }
                             tagName == "p" || (tagName.startsWith("h") && tagName.length == 2 && tagName[1].isDigit()) -> {
                                 flushInline()
-                                if (node.select("p, li, div, blockquote, img, svg, table, ul, ol, hr").isNotEmpty()) {
+                                if (hasNestedBlock(node)) {
                                     walk(node.childNodes(), listContext)
                                     flushInline()
                                 } else {
@@ -150,7 +165,7 @@ object HtmlParser {
                                 }
                             }
                             tagName == "div" -> {
-                                if (node.select("p, li, div, blockquote, img, svg, table, ul, ol, hr").isNotEmpty()) {
+                                if (hasNestedBlock(node)) {
                                     flushInline()
                                     walk(node.childNodes(), listContext)
                                     flushInline()
@@ -160,7 +175,10 @@ object HtmlParser {
                                 }
                             }
                             tagName == "blockquote" -> {
-                                if (node.select("p, li, div, blockquote, img, svg, table, ul, ol, hr").isNotEmpty()) {
+                                if (hasNestedBlock(node)) {
+                                    // The quote wraps real blocks (usually `<p>`): recurse so their
+                                    // inline markup is preserved. A quote that only holds text and
+                                    // inline tags becomes a BlockQuote below.
                                     flushInline()
                                     walk(node.childNodes(), listContext)
                                     flushInline()
@@ -175,7 +193,7 @@ object HtmlParser {
                                 flushInline()
                             }
                             else -> {
-                                if (node.select("p, li, div, blockquote, img, svg, table, ul, ol, hr").isNotEmpty()) {
+                                if (hasNestedBlock(node)) {
                                     walk(node.childNodes(), listContext)
                                 } else {
                                     currentInlineNodes.add(node)
@@ -194,11 +212,46 @@ object HtmlParser {
         flushInline()
     }
 
+    /**
+     * True when [element] holds a block-level descendant.
+     *
+     * Jsoup's `Element.select(...)` also matches the element it is called on, so the old
+     * `select("p, li, div, ...")` guard inside a `<p>`, `<div>` or `<blockquote>` was always
+     * non-empty and forced those branches to recurse, making [ContentBlock.BlockQuote]
+     * unreachable. It also rebuilt the selector and rescanned the whole subtree on every guard,
+     * which is O(N x depth) on large articles and EPUB chapters. Walking the child elements once
+     * keeps the check descendant-only and linear.
+     */
+    private fun hasNestedBlock(element: Element): Boolean {
+        val pending = ArrayDeque<Element>()
+        element.children().forEach { pending.addLast(it) }
+        while (pending.isNotEmpty()) {
+            val child = pending.removeLast()
+            if (child.tagName() in NESTED_BLOCK_TAGS) return true
+            child.children().forEach { pending.addLast(it) }
+        }
+        return false
+    }
+
+    /**
+     * Prepends [prefix] to [richText], shifting its spans so the styling still lines up with the
+     * text. The prefix itself is unstyled, like the marker glyph the reader draws before an item.
+     */
+    private fun withPrefix(
+        prefix: String,
+        richText: RichText,
+    ): RichText = RichText(
+        text = prefix + richText.text,
+        spans = richText.spans.map {
+            it.copy(start = it.start + prefix.length, end = it.end + prefix.length)
+        },
+    )
+
     private fun addBlocks(
         richText: RichText,
         blocks: MutableList<ContentBlock>,
     ) {
-        val parts = splitRichText(richText, Regex("\\n\\s*\\n+"))
+        val parts = splitRichText(richText, PARAGRAPH_BREAK_REGEX)
         parts.forEach { part ->
             val trimmed = part.trim()
             if (!trimmed.isBlank()) {
@@ -360,7 +413,7 @@ object HtmlParser {
         // Standard HTML whitespace rules collapse all whitespace into a single space.
         return text
             .replace('\u00A0', ' ')
-            .replace(Regex("\\s+"), " ")
+            .replace(WHITESPACE_REGEX, " ")
     }
 
     private fun getStyleForTag(tagName: String): RichTextSpanStyle? = when (tagName) {

@@ -9,7 +9,9 @@ Instead of handling raw HTML strings throughout the app, Narra parses content in
 `ContentBlock` lives in the `domain` layer (`domain.models.ContentBlock`) and is Compose-free. Styled text is represented by `RichText` (plain `text` plus a list of `RichTextSpan` carrying bold/italic/link/footnote metadata), so parsing does not depend on the UI toolkit.
 
 - **`ContentBlock.Paragraph`**: Contains a `RichText` for a standard paragraph of text.
-- **`ContentBlock.BlockQuote`**: Represents quoted text blocks.
+- **`ContentBlock.BlockQuote`**: Represents quoted text blocks. A `<blockquote>` that holds only text
+  and inline markup becomes a single block of this type; one that wraps block elements (`<p>`,
+  lists, images, …) is descended into so its children keep their own types.
 - **`ContentBlock.Heading`**: Represents structural headers with a specific level (e.g., H1, H2).
 - **`ContentBlock.Image`**: Contains image metadata (URL, alt text).
 - **`ContentBlock.Table`**: Represents tabular content as rows of cells with a header flag.
@@ -22,7 +24,7 @@ The `HtmlParser` (an object located in `data.parsing.HtmlParser`) is responsible
 1. **JSoup Processing**: It uses JSoup to parse the HTML fragment.
 2. **Recursive Traversal**: It traverses the DOM tree, mapping tags like `<b>`, `<i>`, and `<a>` to `RichTextSpan`s.
 3. **Block Segmentation**: It identifies block-level elements (like `<p>`, `<div>`, `<h1>`) to create distinct blocks for the TTS queue.
-4. **List Markers**: A `<li>` marker (`•` or `N.`) is prefixed to the item's first text block, even when the item wraps its content in `<p>`/`<div>`. It is never emitted as its own block: a bare `2.` would be shown as a stray line and spoken as a one-word sentence, and a marker left on an item that only holds media is dropped.
+4. **List Markers**: A `<li>` marker (`•` or `N.`) is prefixed to the item's first text block, even when the item wraps its content in `<p>`/`<div>` and even when pretty-printed HTML indents that block (the whitespace text node between `<li>` and its `<p>` is not content and must not consume the marker). It is never emitted as its own block: a bare `2.` would be shown as a stray line and spoken as a one-word sentence, and a marker left on an item that only holds media is dropped.
 
 ## Source Normalization
 
