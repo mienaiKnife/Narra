@@ -23,7 +23,10 @@ import com.mienaiknife.narra.ui.utils.UrlUtils
 import com.mienaiknife.narra.utils.DateUtils
 import com.mienaiknife.narra.utils.HtmlUtils
 import com.prof18.rssparser.RssParser
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import org.jsoup.Jsoup
+import org.jsoup.nodes.Document
 import java.util.UUID
 import javax.inject.Inject
 
@@ -31,6 +34,7 @@ class RemoteFeedDataSourceImpl
 @Inject
 constructor(
     private val rssParser: RssParser,
+    private val okHttpClient: OkHttpClient,
 ) : RemoteFeedDataSource {
     override suspend fun fetchFeedMetadata(url: String): Result<FeedEntity> {
         if (!UrlUtils.isPublicUrl(url)) {
@@ -48,18 +52,18 @@ constructor(
 
             if (channel == null) {
                 // Try feed discovery
-                val doc =
-                    Jsoup
-                        .connect(url)
-                        .userAgent(
-                            NetworkConstants.BROWSER_USER_AGENT,
-                        ).get()
-
+                val doc = fetchDocument(url)
                 val feedLink =
-                    doc
-                        .select("link[rel=alternate][type=application/rss+xml]")
-                        .attr("abs:href")
-                        .ifEmpty { doc.select("link[rel=alternate][type=application/atom+xml]").attr("abs:href") }
+                    if (doc != null) {
+                        doc
+                            .select("link[rel=alternate][type=application/rss+xml]")
+                            .attr("abs:href")
+                            .ifEmpty {
+                                doc.select("link[rel=alternate][type=application/atom+xml]").attr("abs:href")
+                            }
+                    } else {
+                        ""
+                    }
 
                 if (feedLink.isNotEmpty() && UrlUtils.isPublicUrl(feedLink)) {
                     targetUrl = feedLink
@@ -75,21 +79,17 @@ constructor(
             val link = channel.link
             var title = HtmlUtils.decodeHtmlEntities(channel.title?.trim()) ?: "Untitled Feed"
 
+            // The site page is fetched at most once and reused for both the title and the icon,
+            // instead of one request per lookup.
+            var siteDocument: Document? = null
+
             // If title looks like a URL or a domain name, try to get a better one
             if (UrlUtils.isUrlOrDomainLike(title)) {
                 if (link != null && UrlUtils.isPublicUrl(link)) {
-                    try {
-                        val doc =
-                            Jsoup
-                                .connect(link)
-                                .userAgent(
-                                    NetworkConstants.BROWSER_USER_AGENT,
-                                ).get()
-                        val siteTitle = HtmlUtils.decodeHtmlEntities(doc.title().trim())
-                        if (!siteTitle.isNullOrEmpty() && !UrlUtils.isUrlOrDomainLike(siteTitle)) {
-                            title = siteTitle
-                        }
-                    } catch (_: Exception) {
+                    siteDocument = fetchDocument(link)
+                    val siteTitle = siteDocument?.let { HtmlUtils.decodeHtmlEntities(it.title().trim()) }
+                    if (!siteTitle.isNullOrEmpty() && !UrlUtils.isUrlOrDomainLike(siteTitle)) {
+                        title = siteTitle
                     }
                 }
             }
@@ -100,21 +100,19 @@ constructor(
             }
 
             if (imageUrl == null && link != null && UrlUtils.isPublicUrl(link)) {
-                try {
-                    val doc =
-                        Jsoup
-                            .connect(link)
-                            .userAgent(
-                                NetworkConstants.BROWSER_USER_AGENT,
-                            ).get()
+                // Reuse the page fetched for the title when there was one.
+                val doc = siteDocument ?: fetchDocument(link)
 
+                if (doc != null) {
                     imageUrl = doc.select("link[rel~=(?i)^(shortcut|apple-touch-)?icon]").attr("abs:href")
                     if (imageUrl.isNotEmpty() && !UrlUtils.isPublicUrl(imageUrl)) {
                         imageUrl = null
                     }
 
                     if (imageUrl.isNullOrEmpty()) {
-                        imageUrl = doc.select("meta[property=og:image]").attr("abs:href")
+                        // A `<meta>` element carries its value in `content`, not `href`, so the
+                        // previous `abs:href` lookup could never match.
+                        imageUrl = doc.select("meta[property=og:image]").attr("abs:content")
                         if (imageUrl.isNotEmpty() && !UrlUtils.isPublicUrl(imageUrl)) {
                             imageUrl = null
                         }
@@ -123,8 +121,6 @@ constructor(
                     if (imageUrl.isNullOrEmpty()) {
                         imageUrl = null
                     }
-                } catch (_: Exception) {
-                    // Ignore favicon fetching errors
                 }
             }
 
@@ -157,22 +153,11 @@ constructor(
                 channel.items.mapNotNull { item ->
                     val url = item.link ?: return@mapNotNull null
 
-                    android.util.Log.d("RemoteFeedDataSource", "Processing item: ${item.title}")
-                    android.util.Log.d("RemoteFeedDataSource", "Item standard image: ${item.image}")
-
                     // Aggressive image extraction
                     val imageUrl =
                         item.image
-                            ?: extractImageFromHtml(item.description).also {
-                                if (it != null) android.util.Log.d("RemoteFeedDataSource", "Extracted from description: $it")
-                            }
-                            ?: extractImageFromHtml(item.content).also {
-                                if (it !=
-                                    null
-                                ) {
-                                    android.util.Log.d("RemoteFeedDataSource", "Extracted from content: $it")
-                                }
-                            }
+                            ?: extractImageFromHtml(item.description)
+                            ?: extractImageFromHtml(item.content)
 
                     Article(
                         id = UUID.randomUUID().toString(),
@@ -194,13 +179,33 @@ constructor(
         }
     }
 
+    /**
+     * Fetches [url] through the app's singleton [OkHttpClient] so this data source shares its
+     * connection pool, timeouts and headers with the rest of the app instead of building a second
+     * HTTP stack. Returns `null` when the page cannot be fetched; callers treat that as "no
+     * metadata available".
+     */
+    private fun fetchDocument(url: String): Document? = try {
+        val request =
+            Request
+                .Builder()
+                .url(url)
+                .header("User-Agent", NetworkConstants.BROWSER_USER_AGENT)
+                .build()
+        okHttpClient.newCall(request).execute().use { response ->
+            if (response.isSuccessful) Jsoup.parse(response.body.string(), url) else null
+        }
+    } catch (_: Exception) {
+        // Ignore fetching errors; the caller falls back gracefully
+        null
+    }
+
     private fun extractImageFromHtml(html: String?): String? {
         if (html.isNullOrBlank()) return null
         return try {
             val doc = Jsoup.parse(html)
             val img = doc.select("img").firstOrNull()
             if (img == null) {
-                android.util.Log.d("RemoteFeedDataSource", "No img tag found in HTML")
                 return null
             }
 
@@ -208,22 +213,16 @@ constructor(
             val src = img.attr("src")
             val dataSrc = img.attr("data-src")
 
-            android.util.Log.d("RemoteFeedDataSource", "Found img tag. abs:src='$absSrc', src='$src', data-src='$dataSrc'")
-
             val imageUrl =
                 absSrc.takeIf { it.isNotBlank() }
                     ?: src.takeIf { it.isNotBlank() }
                     ?: dataSrc.takeIf { it.isNotBlank() }
 
             if (imageUrl == null) {
-                android.util.Log.d("RemoteFeedDataSource", "No usable image URL found in attributes")
                 return null
             }
 
-            val isPublic = UrlUtils.isPublicUrl(imageUrl)
-            android.util.Log.d("RemoteFeedDataSource", "Extracted URL: '$imageUrl', isPublic=$isPublic")
-
-            imageUrl.takeIf { isPublic }
+            imageUrl.takeIf { UrlUtils.isPublicUrl(imageUrl) }
         } catch (e: Exception) {
             android.util.Log.e("RemoteFeedDataSource", "Failed to extract image from HTML", e)
             null
