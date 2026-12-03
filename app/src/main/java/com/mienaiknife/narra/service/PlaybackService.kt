@@ -87,6 +87,7 @@ class PlaybackService : MediaLibraryService() {
     private var isForegrounded = false
     private var silenceTrack: AudioTrack? = null
     private var silenceJob: Job? = null
+    private var playerListener: Player.Listener? = null
 
     private data class WidgetState(
         val isPlaying: Boolean,
@@ -119,25 +120,13 @@ class PlaybackService : MediaLibraryService() {
         createMediaSession()
         mediaSession?.let { addSession(it) }
 
-        // Trigger priority claim on state changes
-        ttsPlayer.addListener(object : Player.Listener {
-            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-                if (playWhenReady) {
-                    startSilence()
-                    reinforceLegacyPriority()
-                } else {
-                    stopSilence()
-                }
-                mediaSession?.let { session ->
-                    MediaSessionUtils.forceActivationAndMbr(this@PlaybackService, session)
-                }
-            }
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                mediaSession?.let { session ->
-                    MediaSessionUtils.forceActivationAndMbr(this@PlaybackService, session)
-                }
-            }
-        })
+        // Trigger priority claim on state changes. The listener is held in a field and removed in
+        // onDestroy: the player is a singleton, so an un-removed listener would keep this service
+        // instance alive and multiply the silence loops after every service recreation.
+        playerListener?.let { ttsPlayer.removeListener(it) }
+        val priorityListener = PriorityListener()
+        playerListener = priorityListener
+        ttsPlayer.addListener(priorityListener)
 
         // Samsung compatibility listener
         setListener(
@@ -216,7 +205,7 @@ class PlaybackService : MediaLibraryService() {
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle(getString(R.string.app_name))
-            .setContentText("Ready")
+            .setContentText(getString(R.string.playback_service_ready))
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setOngoing(true)
             .setSilent(true)
@@ -259,15 +248,12 @@ class PlaybackService : MediaLibraryService() {
         val mbrPendingIntent = PendingIntent.getBroadcast(this, 0, mbrIntent, mbrFlags)
 
         val sessionExtras = Bundle().apply {
-            putBoolean("android.media.IS_EXPLICIT", true)
+            // Samsung workaround payload: only the Long values are read by the system, the
+            // previous Boolean duplicates were overwritten in place and never observed.
             putLong("android.media.IS_EXPLICIT", 1L)
-            putBoolean("android.media.session.extra.EXTRA_SLOT_RESERVATION", true)
             putLong("android.media.session.extra.EXTRA_SLOT_RESERVATION", 3L)
-            putBoolean("android.media.session.extra.RESERVE_PLAY_PAUSE", true)
             putLong("android.media.session.extra.RESERVE_PLAY_PAUSE", 1L)
-            putBoolean("android.media.session.extra.RESERVE_SKIP_NEXT", true)
             putLong("android.media.session.extra.RESERVE_SKIP_NEXT", 1L)
-            putBoolean("android.media.session.extra.RESERVE_SKIP_PREV", true)
             putLong("android.media.session.extra.RESERVE_SKIP_PREV", 1L)
             putParcelable("android.media.session.extra.MEDIA_BUTTON_RECEIVER", mbrPendingIntent)
             putString("android.media.session.extra.KEY_EVENT_RECEIVER_PACKAGE", packageName)
@@ -445,6 +431,8 @@ class PlaybackService : MediaLibraryService() {
     override fun onDestroy() {
         android.util.Log.d("PlaybackService", "onDestroy called")
         stopSilence()
+        playerListener?.let { ttsPlayer.removeListener(it) }
+        playerListener = null
         serviceScope.cancel()
         mediaSession?.run {
             release()
@@ -483,7 +471,9 @@ class PlaybackService : MediaLibraryService() {
             synchronized(this@PlaybackService) { silenceTrack = track }
             try {
                 track.play()
-                val silence = ShortArray(bufferSize)
+                // getMinBufferSize returns bytes; a 16-bit mono sample is two bytes, so the buffer
+                // holds half as many samples as the byte count.
+                val silence = ShortArray((bufferSize / 2).coerceAtLeast(1))
                 while (isActive) {
                     track.write(silence, 0, silence.size)
                 }
@@ -519,5 +509,30 @@ class PlaybackService : MediaLibraryService() {
         @Suppress("DEPRECATION")
         audioManager.registerMediaButtonEventReceiver(componentName)
         android.util.Log.i("PlaybackService", "Reinforced legacy priority with AudioManager")
+    }
+
+    /**
+     * Keeps the silence loop (which holds the audio-priority slot) and the Samsung session extras
+     * in sync with the player. Registered once per service lifetime and removed in [onDestroy],
+     * because [ttsPlayer] outlives the service.
+     */
+    private inner class PriorityListener : Player.Listener {
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (playWhenReady) {
+                startSilence()
+                reinforceLegacyPriority()
+            } else {
+                stopSilence()
+            }
+            mediaSession?.let { session ->
+                MediaSessionUtils.forceActivationAndMbr(this@PlaybackService, session)
+            }
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            mediaSession?.let { session ->
+                MediaSessionUtils.forceActivationAndMbr(this@PlaybackService, session)
+            }
+        }
     }
 }

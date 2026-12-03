@@ -71,26 +71,27 @@ class TtsPlayerTest {
 
     @Test
     fun `speak enqueues only the look-ahead window instead of the whole article`() {
-        player.speak(article(), paragraphs(5), playWhenReady = true)
+        player.speak(article(), paragraphs(50), playWhenReady = true)
 
         assertEquals(listOf("0"), engine.spokenIds)
-        // Current paragraph plus PARAGRAPH_LOOK_AHEAD; paragraphs 3 and 4 must stay untouched.
-        assertEquals(listOf("1", "2"), engine.enqueuedIds)
+        // Ten-word paragraphs are four seconds of estimated speech, so the 30 s window holds the
+        // next eight. The rest of the article must stay untouched.
+        assertEquals((1..8).map { it.toString() }, engine.enqueuedIds)
     }
 
     @Test
-    fun `advancing playback slides the window one paragraph at a time`() {
-        player.speak(article(), paragraphs(5), playWhenReady = true)
+    fun `advancing playback slides the window forward`() {
+        player.speak(article(), paragraphs(20), playWhenReady = true)
+        assertEquals((1..8).map { it.toString() }, engine.enqueuedIds)
 
         emitAndSettle(TtsState.Speaking("1"))
-        assertEquals(listOf("1", "2", "3"), engine.enqueuedIds)
+        assertEquals((1..9).map { it.toString() }, engine.enqueuedIds)
 
         emitAndSettle(TtsState.Speaking("2"))
-        assertEquals(listOf("1", "2", "3", "4"), engine.enqueuedIds)
+        assertEquals((1..10).map { it.toString() }, engine.enqueuedIds)
 
-        // The last paragraph is already queued; nothing may be enqueued past the end.
-        emitAndSettle(TtsState.Speaking("4"))
-        assertEquals(listOf("1", "2", "3", "4"), engine.enqueuedIds)
+        // Every paragraph is queued at most once, in order.
+        assertEquals(engine.enqueuedIds.distinct(), engine.enqueuedIds)
     }
 
     @Test

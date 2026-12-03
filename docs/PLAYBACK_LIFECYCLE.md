@@ -43,7 +43,7 @@ details.
       look-ahead window of paragraphs queued (see [Bounded Synthesis Look-Ahead](#bounded-synthesis-look-ahead)).
     - `TtsPlayer` updates its playback state to `STATE_READY`, allowing `PlaybackService` to enter the foreground.
 4. **Synchronization**: As the `TtsEngine` speaks, it reports word-level progress. `TtsPlayer` translates these into `PositionInfo` updates, which the UI uses to highlight the current word/paragraph.
-5. **Article Transition**: When an article ends, `PlaybackManager` automatically fetches the next item from the `ContentRepository` queue, potentially playing a chime and announcing the new title. `ChimePlayer` plays the user's custom chime when one is stored and falls back to the bundled `chime_default` resource otherwise, so a missing or broken custom file never silences the transition.
+5. **Article Transition**: When an article ends, `PlaybackManager` automatically fetches the next item from the `ContentRepository` queue, potentially playing a chime and announcing the new title. `ChimePlayer` plays the user's custom chime when one is stored and falls back to the bundled `chime_default` resource otherwise, so a missing or broken custom file never silences the transition. Notification artwork prefers the on-disk copy (`Article.localImageUrl`), because feed thumbnails and imported EPUB covers are already cached by `ImageDataSource`; only remote images are handed to Coil.
 
 ## Audio Focus & Interruptions
 
@@ -81,12 +81,18 @@ dozens of paragraphs, and the reported position then snaps backwards when the ne
 
 ## Bounded Synthesis Look-Ahead
 
-`TtsPlayer` does **not** enqueue the whole article. It keeps the paragraph being played plus
-`PARAGRAPH_LOOK_AHEAD` (currently 2) more paragraphs queued, and extends the window by one every
-time playback advances. Each queued paragraph becomes seconds of buffered PCM inside the engine, so
-enqueueing a 263-paragraph EPUB book used to synthesize minutes ahead of the speaker: CPU held at
-250–390 %, `dumpsys meminfo` above 1 GB TOTAL PSS (≈750 MB native heap), and the memory did not come
-back after pausing.
+`TtsPlayer` does **not** enqueue the whole article. It keeps the paragraph being played plus a
+window of estimated audio ahead of it queued, and extends the window every time playback advances.
+The window is measured in spoken time (`PARAGRAPH_LOOK_AHEAD_MS`, currently 30 s), capped by
+`MAX_QUEUED_PARAGRAPHS` (16), rather than in paragraphs: a heading, a two-word label and a blank
+list marker can add up to less than two seconds of audio. With a fixed two-paragraph window those
+drained before the engine had started the long paragraph after them, and the shortfall played as a
+multi-second silence at the start of that paragraph — most visible before quoted social-media posts,
+which often follow a run of such short blocks. Sizing by audio time keeps the engine fed while still
+queueing only one paragraph when that paragraph alone is long. Each queued paragraph becomes seconds
+of buffered PCM inside the engine, so enqueueing a 263-paragraph EPUB book used to synthesize
+minutes ahead of the speaker: CPU held at 250–390 %, `dumpsys meminfo` above 1 GB TOTAL PSS (≈750 MB
+native heap), and the memory did not come back after pausing.
 
 Consequences to keep in mind:
 
@@ -95,7 +101,8 @@ Consequences to keep in mind:
 - The engine bounds its own queues as well: `utteranceQueue`, `synthesizedQueue` and each
   per-stream event channel have small capacities, every producer uses a suspending `send`, and one
   serialized forwarder coroutine preserves `enqueue()` order for the non-suspending caller. A single
-  very long paragraph therefore cannot balloon memory either.
+  very long paragraph therefore cannot balloon memory either, and the queued text beyond those
+  buffers is small.
 
 ## Audio Prebuffering
 
