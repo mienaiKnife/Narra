@@ -39,6 +39,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
@@ -107,8 +108,13 @@ fun ReaderTopBar(
                         textAlign = TextAlign.Start,
                     )
                     val separator = stringResource(R.string.separator_bullet)
+                    val formattedDate = remember(article.publishedTimestamp, article.publishedAt) {
+                        // The stored epoch millis needs no parsing; the raw string is only a fallback
+                        // for rows whose date could not be interpreted.
+                        DateUtils.formatPublishedDate(article.publishedTimestamp)
+                            ?: DateUtils.formatPublishedDate(article.publishedAt)
+                    }
                     val dateAndSource = buildString {
-                        val formattedDate = DateUtils.formatPublishedDate(article.publishedAt)
                         if (formattedDate != null) {
                             append(formattedDate)
                             append(separator)

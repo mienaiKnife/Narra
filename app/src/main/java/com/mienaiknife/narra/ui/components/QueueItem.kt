@@ -277,10 +277,20 @@ private fun QueueItemRow(
                 ),
             ) {
                 val separator = stringResource(R.string.separator_bullet)
+                // Formatting used to parse the date string (and try every known pattern) on each
+                // composition of each visible row. Prefer the timestamp the article already carries
+                // and remember the formatted result across recompositions.
+                val publishedDate = remember(article.publishedTimestamp, article.publishedAt) {
+                    val timestamp = article.publishedTimestamp
+                    if (timestamp != null) {
+                        DateUtils.formatPublishedDate(timestamp)
+                    } else {
+                        DateUtils.formatPublishedDate(article.publishedAt)
+                    }
+                }
                 val sourceText = buildString {
-                    val formattedDate = DateUtils.formatPublishedDate(article.publishedAt)
-                    if (formattedDate != null) {
-                        append(formattedDate)
+                    if (publishedDate != null) {
+                        append(publishedDate)
                         append(separator)
                     }
                     append(article.source)
