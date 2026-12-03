@@ -21,13 +21,16 @@
 # For more details, see
 #   http://developer.android.com/guide/developing/tools/proguard.html
 
-# Keep the Sherpa-ONNX TTS JNI surface used by SherpaTtsEngine. The native library resolves
-# these classes and their members by name, so R8 must not rename, shrink, or strip them.
--keep class com.k2fsa.sherpa.onnx.OfflineTts* { *; }
--keep class com.k2fsa.sherpa.onnx.GeneratedAudio { *; }
--keep class com.k2fsa.sherpa.onnx.GenerationConfig { *; }
+# Keep the whole Sherpa-ONNX JNI wrapper package used by SherpaTtsEngine. The native library
+# resolves these classes and their members by name (RegisterNatives plus JNI field/method lookups),
+# so R8 must not rename, shrink, or strip them. A package-level rule covers OfflineTts*,
+# GeneratedAudio and GenerationConfig as well as the forced aligner surface added for word
+# highlighting (ForcedAligner, ForcedAlignerConfig, its stream, and its tiers/intervals result
+# types), and any future JNI wrapper in the AAR. The package is small: thin Kotlin/Java wrappers.
+-keep class com.k2fsa.sherpa.onnx.** { *; }
 
-# Keep our stable callback and the Kotlin function interface it implements
+# Keep our stable callback and the Kotlin function interface it implements. The native code calls
+# back into it by name through Function1.
 -keep class com.mienaiknife.narra.tts.ondevice.SherpaTtsCallback { *; }
 -keep interface kotlin.jvm.functions.Function1 { *; }
 

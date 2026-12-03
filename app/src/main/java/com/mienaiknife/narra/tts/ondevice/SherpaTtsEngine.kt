@@ -15,6 +15,8 @@
  */
 package com.mienaiknife.narra.tts.ondevice
 
+import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
@@ -35,6 +37,7 @@ import com.mienaiknife.narra.domain.models.renderKeyFor
 import com.mienaiknife.narra.domain.repository.CustomPronunciationRepository
 import com.mienaiknife.narra.domain.repository.ModelRepository
 import com.mienaiknife.narra.playback.PlaybackSettingsManager
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -66,7 +69,22 @@ class SherpaTtsEngine @Inject constructor(
     private val modelRepository: ModelRepository,
     private val settingsManager: PlaybackSettingsManager,
     private val customPronunciationRepository: CustomPronunciationRepository,
+    // Only read to decide whether the native library logs its lexicon decisions; the context is
+    // not retained. Nullable only because the unit tests construct the engine without one.
+    @ApplicationContext appContext: Context? = null,
 ) : TtsEngine {
+
+    /**
+     * Whether Sherpa-ONNX's native debug logging is on. It prints `Lexicon matched` /
+     * `OOV word skipped` per token, which is the documented way to diagnose a dropped word
+     * (`adb logcat | grep -E "Lexicon matched|OOV word skipped"`, docs/TTS_ENGINES.md), but it
+     * costs log volume and CPU on every sentence of every article. Following the installed build
+     * keeps that diagnosis path in debug builds and leaves release builds quiet.
+     */
+    private val nativeDebugLogging: Boolean =
+        appContext?.applicationInfo?.let { info ->
+            (info.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        } ?: false
 
     private val _state = MutableStateFlow<TtsState>(TtsState.Initializing)
     override val state: StateFlow<TtsState> = _state.asStateFlow()
@@ -180,12 +198,19 @@ class SherpaTtsEngine @Inject constructor(
 
     private val activeStreams = java.util.Collections.synchronizedList(mutableListOf<StreamPlaybackInfo>())
 
+    /**
+     * Wakes [monitorJob] out of its idle wait when a stream starts. Conflated because the signal is
+     * only a hint to re-check [activeStreams]; a wake-up that arrives while the monitor is already
+     * polling does not need to be queued twice.
+     */
+    private val playbackSignal = Channel<Unit>(Channel.CONFLATED)
+
     internal data class StreamPlaybackInfo(
         val stream: SynthesizedAudioStream,
         var startFrame: Long = -1,
         var totalFrames: Int,
         var isWriteFinished: Boolean = false,
-        var boundaries: List<WordBoundary> = emptyList(),
+        val boundaries: MutableList<WordBoundary> = mutableListOf(),
     )
 
     /**
@@ -410,7 +435,8 @@ class SherpaTtsEngine @Inject constructor(
     /**
      * Builds the lexicon index used to rewrite out-of-vocabulary words. It runs on the IO
      * dispatcher and a failure is not fatal: without an index, synthesis still works and unknown
-     * words are skipped exactly as before.
+     * words are skipped exactly as before. [LexiconIndex] caches the last index it built, so a
+     * reload that reuses the same lexicon file does not read and hash it again.
      */
     private fun loadLexiconIndex(lexiconPath: String): LexiconIndex? = try {
         LexiconIndex.load(File(lexiconPath))
@@ -516,7 +542,7 @@ class SherpaTtsEngine @Inject constructor(
             pocket = pocket,
             supertonic = supertonic,
             numThreads = params.cpuThreads,
-            debug = true,
+            debug = nativeDebugLogging,
             provider = "cpu",
         )
     }
@@ -757,12 +783,23 @@ class SherpaTtsEngine @Inject constructor(
         }
 
         monitorJob = scope.launch(Dispatchers.Default) {
+            // Progress can only change while a stream is registered, so an idle or paused engine
+            // must not wake up 50 times a second. `playAudioStream` signals right after it adds its
+            // StreamPlaybackInfo, and `updatePlaybackProgress` removes that entry when the stream
+            // finishes (including a stream that produced no audio), so the loop parks again once
+            // the list drains and never sleeps past a registration.
             while (isActive) {
+                if (!hasActiveStreams()) {
+                    playbackSignal.receive()
+                    continue
+                }
                 updatePlaybackProgress()
                 delay(20.milliseconds)
             }
         }
     }
+
+    private fun hasActiveStreams(): Boolean = synchronized(activeStreams) { activeStreams.isNotEmpty() }
 
     private fun updatePlaybackProgress() {
         val track = synchronized(this) { audioTrack }
@@ -820,7 +857,7 @@ class SherpaTtsEngine @Inject constructor(
                     // start (instead of a containment test) also keeps the most recent word
                     // highlighted while the next sentence is still being synthesized.
                     val currentWord = if (relativeHead >= 0 && info.boundaries.isNotEmpty()) {
-                        info.boundaries.lastOrNull { relativeHead >= it.startSample.toLong() }
+                        lastStartedBoundary(info.boundaries, relativeHead)
                             ?: info.boundaries.firstOrNull()
                     } else {
                         null
@@ -868,6 +905,8 @@ class SherpaTtsEngine @Inject constructor(
             )
 
             synchronized(activeStreams) { activeStreams.add(info) }
+            // Wake the progress monitor: it parks while no stream is registered.
+            playbackSignal.trySend(Unit)
 
             // Create the track together with the first chunk, not when the stream is queued.
             // AudioFlinger removes a track that has no data after ~0.5 s, and a slow model such as
@@ -998,7 +1037,7 @@ class SherpaTtsEngine @Inject constructor(
                 when (event) {
                     is AudioStreamEvent.Boundaries -> {
                         synchronized(activeStreams) {
-                            info.boundaries = info.boundaries + event.boundaries
+                            info.boundaries.addAll(event.boundaries)
                         }
                     }
                     is AudioStreamEvent.Chunk -> {
@@ -1429,6 +1468,31 @@ class SherpaTtsEngine @Inject constructor(
          * the counter wrapping back to zero after ~27 hours of audio. Exposed for tests.
          */
         internal fun framesPlayedSince(head: Long, startFrame: Long): Long = (head - (startFrame and FRAME_COUNTER_MASK) + FRAME_COUNTER_WRAP) and FRAME_COUNTER_MASK
+
+        /**
+         * The last boundary that has already started at [relativeHead], or `null` before the first
+         * one. Boundaries arrive in playback order, so `startSample` is monotonic and the monitor
+         * can binary search instead of scanning the list 50 times a second. The caller falls back
+         * to the first boundary, exactly as the previous linear scan did.
+         */
+        internal fun lastStartedBoundary(
+            boundaries: List<WordBoundary>,
+            relativeHead: Long,
+        ): WordBoundary? {
+            var low = 0
+            var high = boundaries.lastIndex
+            var found = -1
+            while (low <= high) {
+                val middle = (low + high) ushr 1
+                if (relativeHead >= boundaries[middle].startSample.toLong()) {
+                    found = middle
+                    low = middle + 1
+                } else {
+                    high = middle - 1
+                }
+            }
+            return if (found >= 0) boundaries[found] else null
+        }
 
         /**
          * Splits speech-ready text into sentence-sized segments that can be synthesized one at a

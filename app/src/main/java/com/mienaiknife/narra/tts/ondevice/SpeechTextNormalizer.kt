@@ -149,7 +149,7 @@ internal object SpeechTextNormalizer {
         if (input.isEmpty()) return NormalizedSpeech("", IntArray(0))
 
         val out = StringBuilder(input.length + 16)
-        val sources = ArrayList<Int>(input.length + 16)
+        val sources = IntArrayBuilder(input.length + 16)
 
         fun appendPreserved(c: Char, source: Int) {
             out.append(c)
@@ -159,7 +159,7 @@ internal object SpeechTextNormalizer {
         fun trimTrailingSpace() {
             if (out.isNotEmpty() && out.last() == ' ') {
                 out.setLength(out.length - 1)
-                sources.removeAt(sources.size - 1)
+                sources.removeLast()
             }
         }
 

@@ -42,6 +42,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -51,6 +52,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
+import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -106,6 +108,12 @@ class ModelRepositoryImpl @Inject constructor(
         const val ARCHIVE_EXPANSION_RATIO = 1.25f
 
         const val ARCHIVE_FILE_NAME = "archive.tar.bz2"
+
+        /**
+         * Buffer for archive reads and entry writes. bzip2 reads the compressed stream one byte at
+         * a time, so without this every byte of a 47–100 MB archive is a `read(2)` syscall.
+         */
+        const val STREAM_BUFFER_BYTES = 64 * 1024
 
         /**
          * Suffix of a half-extracted aligner tree. It is renamed into place only after every file
@@ -615,55 +623,59 @@ class ModelRepositoryImpl @Inject constructor(
         withContext(Dispatchers.IO) {
             FileInputStream(archiveFile).use { fis ->
                 val countingStream = CountingInputStream(fis)
-                BZip2CompressorInputStream(countingStream).use { bzis ->
-                    TarArchiveInputStream(bzis).use { tais ->
-                        var entry = tais.nextEntry
-                        var lastReportedProgress = 0f
-                        var skippedEntries = 0
-                        while (entry != null) {
-                            yield()
-                            val curFile = File(targetDir, entry.name)
+                // Buffered: bzip2 pulls one byte at a time, and the counter stays underneath so
+                // progress is still reported from compressed bytes consumed.
+                BufferedInputStream(countingStream, STREAM_BUFFER_BYTES).use { buffered ->
+                    BZip2CompressorInputStream(buffered).use { bzis ->
+                        TarArchiveInputStream(bzis).use { tais ->
+                            val buffer = ByteArray(STREAM_BUFFER_BYTES)
+                            var entry = tais.nextEntry
+                            var lastReportedProgress = 0f
+                            var skippedEntries = 0
+                            while (entry != null) {
+                                yield()
+                                val curFile = File(targetDir, entry.name)
 
-                            // Path traversal validation (Tar Slip protection)
-                            if (!curFile.canonicalPath.startsWith(targetCanonicalPath + File.separator)) {
-                                throw SecurityException("Malicious zip entry: ${entry.name}")
-                            }
+                                // Path traversal validation (Tar Slip protection)
+                                if (!curFile.canonicalPath.startsWith(targetCanonicalPath + File.separator)) {
+                                    throw SecurityException("Malicious zip entry: ${entry.name}")
+                                }
 
-                            if (!entry.isDirectory) {
-                                if (entry.name.contains(UNUSED_ARCHIVE_SEGMENT)) {
-                                    // Consume the bytes so the tar stays aligned, but write nothing.
-                                    discardEntryData(tais, entry.size)
-                                    skippedEntries++
-                                } else {
-                                    requireStorage(
-                                        entry.size.coerceAtLeast(0L) + STORAGE_HEADROOM_BYTES,
-                                        "extract ${entry.name}",
-                                    )
-                                    curFile.parentFile?.mkdirs()
-                                    FileOutputStream(curFile).use { fos ->
-                                        // Custom copyTo with yield for cancellation
-                                        val buffer = ByteArray(8192)
-                                        var bytesRead: Int
-                                        while (tais.read(buffer).also { bytesRead = it } != -1) {
-                                            yield()
-                                            fos.write(buffer, 0, bytesRead)
+                                if (!entry.isDirectory) {
+                                    if (entry.name.contains(UNUSED_ARCHIVE_SEGMENT)) {
+                                        // Consume the bytes so the tar stays aligned, but write nothing.
+                                        discardEntryData(tais, entry.size, buffer)
+                                        skippedEntries++
+                                    } else {
+                                        requireStorage(
+                                            entry.size.coerceAtLeast(0L) + STORAGE_HEADROOM_BYTES,
+                                            "extract ${entry.name}",
+                                        )
+                                        curFile.parentFile?.mkdirs()
+                                        FileOutputStream(curFile).use { fos ->
+                                            // Custom copyTo with yield for cancellation
+                                            var bytesRead: Int
+                                            while (tais.read(buffer).also { bytesRead = it } != -1) {
+                                                yield()
+                                                fos.write(buffer, 0, bytesRead)
+                                            }
                                         }
                                     }
                                 }
-                            }
 
-                            entry = tais.nextEntry
-                            val progress = (countingStream.bytesRead.toFloat() / archiveBytes).coerceIn(0f, 1f)
-                            if (progress - lastReportedProgress >= EXTRACTION_PROGRESS_STEP) {
-                                lastReportedProgress = progress
-                                onProgress(progress)
+                                entry = tais.nextEntry
+                                val progress = (countingStream.bytesRead.toFloat() / archiveBytes).coerceIn(0f, 1f)
+                                if (progress - lastReportedProgress >= EXTRACTION_PROGRESS_STEP) {
+                                    lastReportedProgress = progress
+                                    onProgress(progress)
+                                }
                             }
-                        }
-                        if (skippedEntries > 0) {
-                            Log.i(
-                                "ModelRepository",
-                                "Skipped $skippedEntries unused $UNUSED_ARCHIVE_SEGMENT entries",
-                            )
+                            if (skippedEntries > 0) {
+                                Log.i(
+                                    "ModelRepository",
+                                    "Skipped $skippedEntries unused $UNUSED_ARCHIVE_SEGMENT entries",
+                                )
+                            }
                         }
                     }
                 }
@@ -677,9 +689,12 @@ class ModelRepositoryImpl @Inject constructor(
      * entry. The bzip2 stream is sequential, so the bytes still decompress; only the disk write and
      * the resulting file are avoided.
      */
-    private suspend fun discardEntryData(tais: TarArchiveInputStream, size: Long) {
+    private suspend fun discardEntryData(
+        tais: TarArchiveInputStream,
+        size: Long,
+        buffer: ByteArray,
+    ) {
         var remaining = size
-        val buffer = ByteArray(8192)
         while (remaining > 0) {
             val read = tais.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
             if (read == -1) return
@@ -745,16 +760,86 @@ class ModelRepositoryImpl @Inject constructor(
 
     override suspend fun deleteModel(modelId: String): Result<Unit> = withContext(Dispatchers.IO) {
         try {
+            // Read the row first: the language selects the shared aligner and lexicon that may need
+            // reclaiming once this is the last model that uses it.
+            val model = ttsModelDao.getModelById(modelId)
             val targetDir = File(modelsDir, modelId)
             if (targetDir.exists()) {
                 targetDir.deleteRecursively()
             }
             ttsModelDao.updateDownloadStatus(modelId, false, null)
             ttsModelDao.updateProgress(modelId, 0f)
+            model?.language?.let { language -> reclaimUnusedLanguageAssets(modelId, language) }
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(NarraError.Unknown(e))
         }
+    }
+
+    /**
+     * Deletes the language's forced aligner (~47–60 MB) and lexicon (~6 MB plus its derived copies)
+     * when no other downloaded model still needs them. Both are shared per language and are the
+     * largest files outside the model directories, so leaving them behind would keep the space
+     * forever. A cleanup failure never fails the delete: the model itself is already gone.
+     */
+    private suspend fun reclaimUnusedLanguageAssets(
+        modelId: String,
+        language: String,
+    ) {
+        try {
+            val subtag = ModelLexicons.primarySubtag(language)
+            val stillUsed = ttsModelDao.getAllModels().first().any { other ->
+                other.id != modelId &&
+                    other.isDownloaded &&
+                    ModelLexicons.primarySubtag(other.language) == subtag
+            }
+            if (stillUsed) return
+
+            val reclaimed = StringBuilder()
+            var reclaimedBytes = 0L
+
+            fun reclaim(file: File) {
+                if (!file.exists()) return
+                val bytes = sizeOf(file)
+                if (!file.deleteRecursively()) {
+                    Log.w("ModelRepository", "Could not delete unused shared asset: ${file.absolutePath}")
+                    return
+                }
+                reclaimedBytes += bytes
+                if (reclaimed.isNotEmpty()) reclaimed.append(", ")
+                reclaimed.append("${file.name} (${bytes / 1024} KB)")
+            }
+
+            ForcedAlignerModels.directoryNameFor(language)?.let { directoryName ->
+                reclaim(File(alignersDir, directoryName))
+                reclaim(File(alignersDir, "$directoryName.tar.bz2"))
+                reclaim(File(alignersDir, "$directoryName$ALIGNER_STAGING_SUFFIX"))
+            }
+            ModelLexicons.fileNameFor(language)?.let { fileName ->
+                val base = File(lexiconsDir, fileName)
+                reclaim(File(lexiconsDir, "$fileName.part"))
+                reclaim(base)
+                val merged = LexiconPatcher.mergedFileFor(base)
+                reclaim(File(lexiconsDir, merged.name + ".part"))
+                reclaim(merged)
+            }
+
+            if (reclaimed.isNotEmpty()) {
+                Log.i(
+                    "ModelRepository",
+                    "Reclaimed $reclaimedBytes bytes of shared $subtag assets: $reclaimed",
+                )
+            }
+        } catch (e: Exception) {
+            Log.e("ModelRepository", "Could not reclaim shared assets for $language", e)
+        }
+    }
+
+    /** Size a file, or a directory tree, so a cleanup can report what it freed. */
+    private fun sizeOf(file: File): Long = if (file.isFile) {
+        file.length()
+    } else {
+        file.walkTopDown().filter { it.isFile }.sumOf { it.length() }
     }
 
     override suspend fun getModelPath(modelId: String): String? = withContext(Dispatchers.IO) {

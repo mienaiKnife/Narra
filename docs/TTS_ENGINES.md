@@ -19,7 +19,7 @@ Every TTS implementation must reside in its own package under `com.<package>.tts
     - **Version and coordinate**: `sherpaOnnx = "v2.0.2"` in `gradle/libs.versions.toml`, resolved from JitPack as the Android AAR module `com.github.k2-fsa.sherpa-onnx:sherpa-onnx`. Do **not** use the aggregator `com.github.k2-fsa:sherpa-onnx` for 2.x: its POM pulls in the desktop JVM API (duplicate `com.k2fsa.sherpa.onnx` classes that D8 rejects) plus six desktop native bundles (~60 MB) that would be packaged into the APK. The AAR POM declares no dependencies and ships only the four Android ABIs.
     - **Update Check**: To check if a newer version of Sherpa-ONNX is available on GitHub, run: `./gradlew :app:checkSherpaUpdate`.
     - **Updating**: If an update is available, bump the `sherpaOnnx` version in `gradle/libs.versions.toml`. JitPack publishes the release tag with its `v` prefix (`v2.0.2`; plain `2.0.2` 404s), and `checkSherpaUpdate` normalizes that before comparing. No local `.aar` is vendored.
-    - **Installs and storage**: Each install lives in `files/tts_models/<modelId>/`. A `.tar.bz2` bundle is downloaded into that directory and expanded in place, so peak usage is the archive plus the extracted tree (measured extracted/archive ratios are 1.16–1.21). Free space is checked against the download plus 1.25× the archive before any bytes are written, and again per tar entry from its header size, so a full volume fails as `NarraError.Storage.DiskFull` instead of a kernel `ENOSPC` halfway through a write. The check uses the filesystem's usable space, not `StorageManager.getAllocatableBytes()`: allocatable subtracts the volume's low-storage warning reserve (~260 MB on a 6 GB volume), which rejected installs that still had hundreds of MB free. `espeak-ng-data/` entries are skipped during extraction — the 2.x frontend uses the lexicon and never reads that tree, so skipping it saves ~18 MB and several hundred file writes per bundle. On a `DiskFull` failure the repository deletes the staged directory (only the archive when a previously installed model was being re-downloaded), resets progress, and stores an error naming the required and available space; `cancelDownload` also resets progress, so a card cannot stay stuck on "Extracting archive…" when no worker is left to report. Extraction reports progress from compressed bytes consumed, so it makes a single pass over the archive.
+    - **Installs and storage**: Each install lives in `files/tts_models/<modelId>/`. A `.tar.bz2` bundle is downloaded into that directory and expanded in place, so peak usage is the archive plus the extracted tree (measured extracted/archive ratios are 1.16–1.21). Free space is checked against the download plus 1.25× the archive before any bytes are written, and again per tar entry from its header size, so a full volume fails as `NarraError.Storage.DiskFull` instead of a kernel `ENOSPC` halfway through a write. The check uses the filesystem's usable space, not `StorageManager.getAllocatableBytes()`: allocatable subtracts the volume's low-storage warning reserve (~260 MB on a 6 GB volume), which rejected installs that still had hundreds of MB free. `espeak-ng-data/` entries are skipped during extraction — the 2.x frontend uses the lexicon and never reads that tree, so skipping it saves ~18 MB and several hundred file writes per bundle. The archive is read through a 64 KB `BufferedInputStream` so bzip2 does not issue one syscall per compressed byte, and a single 64 KB buffer serves every entry write. Deleting a model also reclaims the language-scoped assets — `forced_aligners/<lang>/` (~47–60 MB) and the lexicon base plus its patched copy (~12 MB) — but only when no other downloaded model still uses that language; the reclaimed size is logged. On a `DiskFull` failure the repository deletes the staged directory (only the archive when a previously installed model was being re-downloaded), resets progress, and stores an error naming the required and available space; `cancelDownload` also resets progress, so a card cannot stay stuck on "Extracting archive…" when no worker is left to report. Extraction reports progress from compressed bytes consumed, so it makes a single pass over the archive.
     - **Required model files**: `SherpaTtsEngine.createModelConfig` passes absolute paths to the native library, which logs a warning and calls `abort()` when one is absent — a native crash no Kotlin `catch` can turn into `TtsState.Error`. `SherpaTtsEngine.requiredModelFiles` therefore lists the files each `TtsModelType` needs, and `initializeEngine` calls `missingModelFiles` *before* constructing `OfflineTts`, reporting "This voice is missing files it needs (…). Delete it and download it again." Keep the list aligned with `createModelConfig`. Matcha is the case that exposed this: `matcha-icefall-en_US-ljspeech.tar.bz2` contains only `model-steps-3.onnx` (renamed to `model.onnx`) and `tokens.txt`; the acoustic model needs a **separate vocoder**, so the catalog entry declares `vocoder.onnx` in `extraUrls` and `ModelRepositoryImpl` downloads `vocos-22khz-univ.onnx` (~54 MB) from the `vocoder-models` release alongside the archive. Without it the native log ends at `The vocoder '…/vocoder.onnx' does not exist` and the process dies with SIGABRT.
     - **Lexicons (2.x)**: 2.x removed the espeak-ng frontend, so `dataDir` (the `espeak-ng-data` directory inside Piper/Matcha archives) is deprecated and ignored. VITS, Matcha, Kokoro, Kitten, and ZipVoice models instead need a lexicon (word → phonemes) or pre-phonemized input; without one the native layer logs `phoneme_codepoints is empty, no lexicon, and no frontend available` and plays silence.
         - `ModelLexicons` maps a model's `language` to a lexicon file and `ModelRepository.ensureLexiconAvailable(language)` downloads it once into `files/tts_models/lexicons/`, returning its absolute path. Every model of that language shares the file (English uses `lexicon-en-us.txt`, ~6 MB, from the `tts-models` GitHub release). `ModelRepositoryImpl.downloadModel` fetches it as part of a model download, and `SherpaTtsEngine` asks for it again during initialization so models downloaded before the migration repair themselves.
@@ -36,7 +36,7 @@ Every TTS implementation must reside in its own package under `com.<package>.tts
         - `SpeechTextPreparer` rewrites can speak one displayed word as several tokens (`ChatGPT` → `c h a t g p t`, `multimodal` → `multi modal`). Each token maps back into a slice of the original word's character range, so `mergeAdjacentBoundaries` merges touching display ranges into a single highlight that spans the whole word, and every highlight still points at the reader's text rather than the synthesized text.
         - **Fallback**: `estimateWordBoundaries` still runs while the package downloads, for a language without an aligner, and for utterances the aligner cannot align. Playback must never wait for a download, so a failure only degrades accuracy. Opening the model takes ~0.4 s and aligning a sentence takes a few milliseconds on x86-64; both happen inline in the synthesis loop, which already runs one sentence ahead of playback.
     - **Text normalization**: `SpeechTextNormalizer` spells out digits before synthesis because the 2.x lexicons contain no numbers, and anything out of vocabulary is silently skipped by the native library. It handles integers (with separators), decimals, percentages, currency, ordinals, numeric ranges (`1990-2000` → "… to …"), `CVE-2026`-style prefixes, `&`, em/en dashes (turned into a comma so the pause survives), letter/digit identifiers (`v0.1` → "v zero point one"), typographic apostrophes (`I’m` → `I'm`; the lexicon keys contractions with U+0027, and a curly apostrophe makes the native tokenizer split them into `I` + `m`, heard as "I em"), and runs of sentence punctuation (`...`, `?!`, `!!!` → a single mark). Runs matter because the native frontend ends a sentence at every `.`, `!`, `?`, `;` and `:`: an ellipsis normally leaves it synthesizing sentences that contain only punctuation, which the vocoder renders as a click/noise. It also reads four-digit years as years (`1968` → "nineteen sixty-eight", `2017` → "twenty seventeen", `1900` → "nineteen hundred") and their decades (`1990s` → "nineteen nineties", `2000s` → "two thousands", `2010s` → "twenty tens"), and a day-of-month after a month name as an ordinal (`April 23` → "April twenty-third"); currency, percentages, decimals, thousands separators and numbers glued to a unit (`1968px`) keep their cardinal reading. Punctuation the native tokenizer does not strip — `(`, `)`, `[`, `]`, `{`, `}`, `<`, `>`, `"`, `«»`, `“”`, `#`, `/`, `|`, `+`, `=`, `~`, `^`, `*`, `@`, `_`, `$`, `%`, `©`, `°` and similar — is separated from the adjacent letters by a space, because `TokenizeFromLexiconStr` splits only on whitespace and strips only `,` `.` `!` `?` `;` `:`: left attached, `(or` becomes part of the lookup key and the whole word is dropped as OOV. `#3` drops the `#` and keeps the digit expansion ("three"). Abbreviations that contain periods are rewritten before synthesis because the native frontend ends a sentence at every `.`: `e.g.`/`i.e.` become "for example"/"that is", and dotted initialisms are joined (`U.S.` → `US`, `U.K.` → `UK`, `a.m.` → `am`, `Ph.D.` → `PhD`). Single-word abbreviations such as `Mr.` are left alone — `splitIntoSentences` declines to split on them, and their bare form is sometimes missing from the lexicon. The ASCII apostrophe is deliberately not separated, since the lexicon keys contractions and possessives with it. Each rewrite keeps a character mapping back to the displayed paragraph: `TtsState.Speaking.start/end` are offsets into the reader's text, not into the synthesized text. `SpeechTextPreparer` then applies the lexicon-aware OOV pass described above, composing its mapping with the normalizer's. Add normalizer rules together with `SpeechTextNormalizerTest`; the OOV pass is covered by `SpeechTextPreparerTest`, and `LexiconPatcher`/`LexiconIndex` have their own temp-file tests. Keep the mapping invariant (mapped ranges must stay inside the original string).
-- **Delegating Engine** (`/tts/common`): A wrapper that delegates to the currently selected engine, allowing for seamless switching at runtime.
+- **Delegating Engine** (`/tts/common`): A wrapper that delegates to the currently selected engine, allowing for seamless switching at runtime. Both implementations are injected lazily, so selecting one never constructs the other — the on-device engine loads a large ONNX model and indexes the pronunciation lexicon, which must not happen just because the app started.
 - **Cloud Providers** (`/tts/cloud`): (Planned) Will handle network-based synthesis (Google Cloud, OpenAI, etc.).
 
 ## Voice Metadata
@@ -174,14 +174,19 @@ an OOV token on non-word characters and drops the pieces it cannot find.
   `technician` while `technicians` exists. Names, brands, acronyms, and new/technical terms are OOV
   by nature and cannot be fixed by a complete dictionary alone.
 
-  The asset is a GitHub release artifact rather than a tracked source file, and the
-  `build_lexicon.py` named in its header is not in the `sherpa-onnx` repository, so there is no
-  source-code path to patch. The general behavior is tracked in
-  [#4139](https://github.com/k2-fsa/sherpa-onnx/issues/4139) (open) and the lexicons' licensing/source
-  in [#4230](https://github.com/k2-fsa/sherpa-onnx/issues/4230) (open). There was **no
-  missing-common-words issue** for this asset as of 2026-11-19; the list above is the verified local
-  audit to cite if one is filed. [#4075](https://github.com/k2-fsa/sherpa-onnx/pull/4075) fixed
-  boundary/punctuation handling, not vocabulary coverage.
+  The asset is a GitHub release artifact rather than a tracked source file. The vocabulary gap is
+  tracked upstream in [#4247](https://github.com/k2-fsa/sherpa-onnx/issues/4247) (missing common words,
+  and a missing `lexicon-en-gb.txt`).
+  [#4350](https://github.com/k2-fsa/sherpa-onnx/pull/4350) (merged 2026-12-01, so it missed v2.0.3)
+  adds an English lexicon generator that builds both lexicons from Misaki's word lists with
+  `piper_phonemize` pronunciations, preserves the old multiword phrases, and publishes the regenerated
+  assets from a workflow. The fix therefore becomes available with the **next Sherpa-ONNX release
+  after v2.0.3**, and also brings an `en-gb` lexicon Narra does not support yet. Until that release is
+  verified against the live asset, keep the supplement and the OOV pass. The general behavior is still
+  tracked in [#4139](https://github.com/k2-fsa/sherpa-onnx/issues/4139) (open) and the lexicons'
+  licensing/source in [#4230](https://github.com/k2-fsa/sherpa-onnx/issues/4230) (open).
+  [#4075](https://github.com/k2-fsa/sherpa-onnx/pull/4075) fixed boundary/punctuation handling, not
+  vocabulary coverage.
 
 ### How Narra mitigates it
 
@@ -219,7 +224,10 @@ See the **Lexicons (2.x)** and **Text normalization** bullets under On-Device AI
 - **English only.** The rewrite rules are English-specific; another language needs its own strategy
   rather than letter-by-letter spelling.
 - **Index cost.** Loading the index takes roughly 100–150 ms on desktop-class hardware and runs once
-  per engine initialization on `Dispatchers.IO`.
+  per engine initialization on `Dispatchers.IO`. `LexiconIndex` caches the built index for the file
+  it came from, keyed on path + size + last-modified time, so a voice-tuning slider that reopens the
+  engine does not re-read and re-hash the 6 MB lexicon; a regenerated `.narra.txt` has a new mtime
+  and reloads. Key normalization skips both NFC passes for ASCII lines (>99% of the file).
 
 ### Custom pronunciations
 
@@ -272,9 +280,17 @@ only; Android's native TTS keeps its own voice/pronunciation controls.
 5. If upstream later fixes the asset, the merge deduplicates and the supplement entry becomes a
    no-op; remove it when it is no longer needed.
 
+When the first Sherpa-ONNX release after v2.0.3 ships
+[#4350](https://github.com/k2-fsa/sherpa-onnx/pull/4350), re-download the live
+`lexicon-en-us.txt`, re-run the audit above, and prune every key the new asset now covers (bump
+`LexiconSupplement.VERSION`). Also recheck `SpeechTextPreparerTest` fixtures that assume a word is
+OOV, and decide separately whether to add `en-GB` to `ModelLexicons` now that
+`lexicon-en-gb.txt` exists.
+
 ### Diagnosing a missing word
 
-The engine config enables Sherpa's debug logging, so Logcat shows the native decisions:
+The engine config enables Sherpa's debug logging in debug builds only (`OfflineTtsModelConfig.debug`
+follows `ApplicationInfo.FLAG_DEBUGGABLE`), so Logcat shows the native decisions while developing:
 
 ```bash
 adb logcat | grep -E "Lexicon matched|OOV word skipped|LogMatched"

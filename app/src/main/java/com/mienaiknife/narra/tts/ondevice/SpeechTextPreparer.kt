@@ -287,17 +287,26 @@ internal object SpeechTextPreparer {
             sources.add(rangeStart + offset.coerceIn(0, rangeLength - 1))
         }
     }
+}
 
-    /** Growable [IntArray], mirroring the source map built by [SpeechTextNormalizer]. */
-    private class IntArrayBuilder(initialCapacity: Int) {
-        private var values = IntArray(maxOf(initialCapacity, 16))
-        private var size = 0
+/**
+ * Growable [IntArray] used for the character-to-source map both rewrite passes carry alongside the
+ * synthesized text. An `ArrayList<Int>` would box one `Integer` per character, which is the
+ * per-paragraph cost this avoids.
+ */
+internal class IntArrayBuilder(initialCapacity: Int = 16) {
+    private var values = IntArray(maxOf(initialCapacity, 16))
+    private var size = 0
 
-        fun add(value: Int) {
-            if (size == values.size) values = values.copyOf(size * 2)
-            values[size++] = value
-        }
-
-        fun toIntArray(): IntArray = values.copyOf(size)
+    fun add(value: Int) {
+        if (size == values.size) values = values.copyOf(size * 2)
+        values[size++] = value
     }
+
+    /** Drops the last value, mirroring `ArrayList.removeAt(size - 1)`. */
+    fun removeLast() {
+        if (size > 0) size--
+    }
+
+    fun toIntArray(): IntArray = values.copyOf(size)
 }

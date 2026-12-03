@@ -63,10 +63,44 @@ internal class LexiconIndex private constructor(
         private const val FNV_OFFSET_BASIS = -0x340d631b7bdddcdbL // 0xcbf29ce484222325
         private const val FNV_PRIME = 0x100000001b3L
 
-        /** Loads a lexicon file (base or patched). Comment lines, including the patch marker, are skipped. */
+        /** Everything below this is ASCII, where NFC is the identity transform. */
+        private const val ASCII_LIMIT = 0x80
+
+        /**
+         * The last loaded file, keyed by path, modified time, and length.
+         *
+         * Re-initializing the engine (every voice-tuning slider change) used to re-read and re-hash
+         * the multi-megabyte lexicon. Keying on the file metadata rather than the path alone is what
+         * keeps a regenerated `*.narra.txt` from being served stale: `LexiconPatcher` renames a new
+         * file into place, so its modified time and usually its length change.
+         */
+        private data class CachedLoad(
+            val path: String,
+            val lastModified: Long,
+            val length: Long,
+            val index: LexiconIndex,
+        )
+
+        @Volatile
+        private var cachedLoad: CachedLoad? = null
+
+        /**
+         * Loads a lexicon file (base or patched). Comment lines, including the patch marker, are
+         * skipped. An unchanged file is served from the single-entry [cachedLoad] instead of being
+         * read and hashed again.
+         */
         fun load(file: File): LexiconIndex {
-            if (!file.isFile || file.length() == 0L) {
+            val length = if (file.isFile) file.length() else 0L
+            if (length == 0L) {
                 throw IOException("Pronunciation lexicon is missing or empty: ${file.absolutePath}")
+            }
+
+            val lastModified = file.lastModified()
+            val path = file.path
+            cachedLoad?.let { cached ->
+                if (cached.path == path && cached.lastModified == lastModified && cached.length == length) {
+                    return cached.index
+                }
             }
 
             val singleWordKeys = LongArrayBuilder()
@@ -93,7 +127,14 @@ internal class LexiconIndex private constructor(
                     line = reader.readLine()
                 }
             }
-            return LexiconIndex(singleWordKeys.toSortedDistinctArray(), phraseWordKeys.toSortedDistinctArray())
+            val index = LexiconIndex(singleWordKeys.toSortedDistinctArray(), phraseWordKeys.toSortedDistinctArray())
+            cachedLoad = CachedLoad(path, lastModified, length, index)
+            return index
+        }
+
+        /** Drops the cached index so a test can observe a fresh load. */
+        internal fun clearCacheForTest() {
+            cachedLoad = null
         }
 
         /** Builds an index without a file, for tests and fixtures. */
@@ -117,9 +158,17 @@ internal class LexiconIndex private constructor(
         /**
          * Matches the native loader (`NormalizeLexiconKey`): NFC, lowercase, NFC. Punctuation is
          * kept, because entries such as `mr.` are stored with it.
+         *
+         * Over 99% of the ~168k lexicon lines are pure ASCII, where NFC is the identity transform
+         * and lowercasing only maps `A`-`Z`, so those lines skip both [Normalizer] passes. The
+         * result is the same key; only non-ASCII input takes the Unicode path.
          */
         private fun normalizeKey(raw: String): String {
-            val nfc = Normalizer.normalize(raw.trim(), Normalizer.Form.NFC)
+            val trimmed = raw.trim()
+            if (trimmed.all { it.code < ASCII_LIMIT }) {
+                return trimmed.lowercase(Locale.ROOT)
+            }
+            val nfc = Normalizer.normalize(trimmed, Normalizer.Form.NFC)
             return Normalizer.normalize(nfc.lowercase(Locale.ROOT), Normalizer.Form.NFC)
         }
 
