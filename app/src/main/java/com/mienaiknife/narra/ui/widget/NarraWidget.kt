@@ -31,6 +31,7 @@ import androidx.glance.LocalContext
 import androidx.glance.action.actionParametersOf
 import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
+import androidx.glance.appwidget.CircularProgressIndicator
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.action.actionRunCallback
 import androidx.glance.appwidget.cornerRadius
@@ -52,6 +53,8 @@ import androidx.glance.layout.width
 import androidx.glance.material3.ColorProviders
 import androidx.glance.preview.ExperimentalGlancePreviewApi
 import androidx.glance.preview.Preview
+import androidx.glance.semantics.contentDescription
+import androidx.glance.semantics.semantics
 import androidx.glance.state.PreferencesGlanceStateDefinition
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
@@ -88,9 +91,11 @@ class NarraWidget : GlanceAppWidget() {
 
             GlanceTheme(colors = DarkThemeColors) {
                 WidgetContent(
-                    articleId = prefs[WidgetManager.KEY_ARTICLE_ID],
-                    title = prefs[WidgetManager.KEY_ARTICLE_TITLE] ?: LocalContext.current.getString(R.string.widget_no_article),
+                    articleId = prefs[WidgetManager.KEY_ARTICLE_ID]?.takeIf { it.isNotEmpty() },
+                    title = prefs[WidgetManager.KEY_ARTICLE_TITLE]?.takeIf { it.isNotEmpty() }
+                        ?: LocalContext.current.getString(R.string.widget_no_article),
                     isPlaying = prefs[WidgetManager.KEY_IS_PLAYING] ?: false,
+                    isBuffering = prefs[WidgetManager.KEY_IS_BUFFERING] ?: false,
                     progress = prefs[WidgetManager.KEY_PROGRESS] ?: 0f,
                     duration = prefs[WidgetManager.KEY_DURATION] ?: 0L,
                     showRemainingTime = prefs[WidgetManager.KEY_SHOW_REMAINING_TIME] ?: true,
@@ -106,6 +111,7 @@ class NarraWidget : GlanceAppWidget() {
         articleId: String?,
         title: String?,
         isPlaying: Boolean,
+        isBuffering: Boolean,
         progress: Float,
         duration: Long,
         showRemainingTime: Boolean,
@@ -129,6 +135,7 @@ class NarraWidget : GlanceAppWidget() {
         }
 
         val titleText = title ?: LocalContext.current.getString(R.string.widget_no_article)
+        val bufferingDesc = LocalContext.current.getString(R.string.reader_buffering_desc)
 
         Box(
             modifier = GlanceModifier
@@ -222,19 +229,40 @@ class NarraWidget : GlanceAppWidget() {
                             )
                         }
                         Box(
-                            modifier = GlanceModifier.defaultWeight().fillMaxHeight().clickable(
-                                actionRunCallback<PlaybackActionCallback>(
-                                    PlaybackActionCallback.createParameters(PlaybackActionCallback.ACTION_TOGGLE),
+                            modifier = GlanceModifier
+                                .defaultWeight()
+                                .fillMaxHeight()
+                                .clickable(
+                                    actionRunCallback<PlaybackActionCallback>(
+                                        PlaybackActionCallback.createParameters(PlaybackActionCallback.ACTION_TOGGLE),
+                                    ),
+                                )
+                                .then(
+                                    if (isBuffering) {
+                                        GlanceModifier.semantics {
+                                            contentDescription = bufferingDesc
+                                        }
+                                    } else {
+                                        GlanceModifier
+                                    },
                                 ),
-                            ),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Image(
-                                provider = ImageProvider(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play),
-                                contentDescription = if (isPlaying) LocalContext.current.getString(R.string.action_pause) else LocalContext.current.getString(R.string.action_play),
-                                colorFilter = ColorFilter.tint(GlanceTheme.colors.onBackground),
-                                modifier = GlanceModifier.size(32.dp),
-                            )
+                            if (isBuffering) {
+                                // Sherpa model loading and first-sentence synthesis can both take
+                                // several seconds. The slot stays tappable so it can still cancel.
+                                CircularProgressIndicator(
+                                    modifier = GlanceModifier.size(28.dp),
+                                    color = GlanceTheme.colors.primary,
+                                )
+                            } else {
+                                Image(
+                                    provider = ImageProvider(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play),
+                                    contentDescription = if (isPlaying) LocalContext.current.getString(R.string.action_pause) else LocalContext.current.getString(R.string.action_play),
+                                    colorFilter = ColorFilter.tint(GlanceTheme.colors.onBackground),
+                                    modifier = GlanceModifier.size(32.dp),
+                                )
+                            }
                         }
                         Box(
                             modifier = GlanceModifier.defaultWeight().fillMaxHeight().clickable(
@@ -282,8 +310,28 @@ fun NarraWidgetPreview() {
             articleId = "sample_id",
             title = "Extremely Long Article Title That Should Be Truncated",
             isPlaying = true,
+            isBuffering = false,
             progress = 0.5f,
             duration = 3600000L,
+            showRemainingTime = true,
+            playbackSpeed = 1.0f,
+            artwork = null,
+        )
+    }
+}
+
+@OptIn(ExperimentalGlancePreviewApi::class)
+@Preview(widthDp = 320, heightDp = 80)
+@Composable
+fun NarraWidgetLoadingPreview() {
+    GlanceTheme(colors = NarraWidget.DarkThemeColors) {
+        NarraWidget().WidgetContent(
+            articleId = "sample_id",
+            title = "Synthesizing speech…",
+            isPlaying = false,
+            isBuffering = true,
+            progress = 0f,
+            duration = 0L,
             showRemainingTime = true,
             playbackSpeed = 1.0f,
             artwork = null,

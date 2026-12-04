@@ -41,6 +41,7 @@ constructor(
 ) {
     companion object {
         val KEY_IS_PLAYING = booleanPreferencesKey("is_playing")
+        val KEY_IS_BUFFERING = booleanPreferencesKey("is_buffering")
         val KEY_ARTICLE_ID = stringPreferencesKey("article_id")
         val KEY_ARTICLE_TITLE = stringPreferencesKey("article_title")
         val KEY_ARTICLE_IMAGE_URL = stringPreferencesKey("article_image_url")
@@ -76,6 +77,7 @@ constructor(
      */
     private data class WidgetSnapshot(
         val isPlaying: Boolean,
+        val isBuffering: Boolean,
         val articleId: String?,
         val title: String?,
         val imageUrl: String?,
@@ -85,6 +87,7 @@ constructor(
         val playbackSpeed: Float,
     ) {
         fun hasSameMetadataAs(other: WidgetSnapshot): Boolean = isPlaying == other.isPlaying &&
+            isBuffering == other.isBuffering &&
             articleId == other.articleId &&
             title == other.title &&
             imageUrl == other.imageUrl &&
@@ -106,6 +109,7 @@ constructor(
 
     suspend fun updateState(
         isPlaying: Boolean,
+        isBuffering: Boolean,
         articleId: String?,
         title: String?,
         imageUrl: String?,
@@ -117,6 +121,7 @@ constructor(
         val current =
             WidgetSnapshot(
                 isPlaying = isPlaying,
+                isBuffering = isBuffering,
                 articleId = articleId,
                 title = title,
                 imageUrl = imageUrl,
@@ -162,8 +167,9 @@ constructor(
 
                 mutablePrefs.apply {
                     this[KEY_IS_PLAYING] = isPlaying
-                    this[KEY_ARTICLE_ID] = articleId ?: ""
-                    this[KEY_ARTICLE_TITLE] = title ?: ""
+                    this[KEY_IS_BUFFERING] = isBuffering
+                    if (articleId != null) this[KEY_ARTICLE_ID] = articleId else remove(KEY_ARTICLE_ID)
+                    if (title != null) this[KEY_ARTICLE_TITLE] = title else remove(KEY_ARTICLE_TITLE)
                     this[KEY_ARTICLE_IMAGE_URL] = imageUrl ?: ""
                     this[KEY_PROGRESS] = progress ?: 0f
                     this[KEY_DURATION] = duration ?: 0L

@@ -93,6 +93,14 @@ class PlaybackManager @Inject constructor(
     private var progressJob: kotlinx.coroutines.Job? = null
 
     /**
+     * Set when play is requested before the last article has been restored, which happens when a
+     * widget or media-button action cold-starts the process. The restored article is initially
+     * loaded with `playWhenReady = false`, so without this the two actions race and playback stays
+     * paused.
+     */
+    private var pendingPlayRequest = false
+
+    /**
      * True while a finished article is being replaced by the next one in the queue.
      *
      * Finishing an article removes it from the queue, and [syncQueueToPlayer] normally treats a
@@ -403,6 +411,9 @@ class PlaybackManager @Inject constructor(
                     SpeakableContentConverter.convert(context, actualBlocks, readAltText, shortenHyperlinks)
                 }
 
+                val shouldPlay = playWhenReady || pendingPlayRequest
+                if (shouldPlay) pendingPlayRequest = false
+
                 if (isAutomatic && playWhenReady) {
                     // Set up player state BEFORE starting the service to ensure Media3 has metadata immediately
                     ttsPlayer.speak(playableArticle, ttsSpeakables, playWhenReady = false)
@@ -452,7 +463,7 @@ class PlaybackManager @Inject constructor(
                     // Now start the actual article content
                     ttsPlayer.play()
                 } else {
-                    if (playWhenReady) {
+                    if (shouldPlay) {
                         ttsPlayer.speak(playableArticle, ttsSpeakables, playWhenReady = true)
                         startPlaybackService()
                     } else {
@@ -516,6 +527,7 @@ class PlaybackManager @Inject constructor(
 
     fun stop() {
         transitionJob?.cancel()
+        pendingPlayRequest = false
         // stop() (unlike pause()) abandons audio focus and clears the playback state
         ttsPlayer.stop()
         _currentArticle.value = null
@@ -523,6 +535,20 @@ class PlaybackManager @Inject constructor(
     }
 
     fun togglePlayPause() {
+        if (_currentArticle.value == null) {
+            // A widget/media action can cold-start the process before the last article is restored.
+            // Start the service now and let setCurrentArticle() honor the request once preparation
+            // finishes; toggling the player here would be overwritten by the paused restore.
+            if (pendingPlayRequest || ttsPlayer.playWhenReady) {
+                pendingPlayRequest = false
+                ttsPlayer.pause()
+            } else {
+                pendingPlayRequest = true
+                startPlaybackService()
+            }
+            return
+        }
+
         if (!ttsPlayer.isPlaying && !ttsPlayer.playWhenReady) {
             startPlaybackService()
         }

@@ -91,6 +91,7 @@ class PlaybackService : MediaLibraryService() {
 
     private data class WidgetState(
         val isPlaying: Boolean,
+        val isBuffering: Boolean,
         val article: Article?,
         val currentPosition: Long,
         val duration: Long,
@@ -140,6 +141,7 @@ class PlaybackService : MediaLibraryService() {
         serviceScope.launch {
             combine(
                 playbackManager.isPlaying,
+                playbackManager.isBuffering,
                 playbackManager.currentArticle,
                 playbackManager.currentPosition,
                 playbackManager.duration,
@@ -148,16 +150,18 @@ class PlaybackService : MediaLibraryService() {
             ) { array ->
                 WidgetState(
                     isPlaying = array[0] as Boolean,
-                    article = array[1] as Article?,
-                    currentPosition = array[2] as Long,
-                    duration = array[3] as Long,
-                    playbackSpeed = array[4] as Float,
-                    showRemainingTime = array[5] as Boolean,
+                    isBuffering = array[1] as Boolean,
+                    article = array[2] as Article?,
+                    currentPosition = array[3] as Long,
+                    duration = array[4] as Long,
+                    playbackSpeed = array[5] as Float,
+                    showRemainingTime = array[6] as Boolean,
                 )
             }.collect { state ->
                 val calculatedProgress = if (state.duration > 0) state.currentPosition.toFloat() / state.duration.toFloat() else state.article?.progress ?: 0f
                 widgetManager.updateState(
                     isPlaying = state.isPlaying,
+                    isBuffering = state.isBuffering,
                     articleId = state.article?.id,
                     title = state.article?.title,
                     imageUrl = state.article?.imageUrl ?: state.article?.feedImageUrl,

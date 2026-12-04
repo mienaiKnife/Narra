@@ -23,6 +23,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.mienaiknife.narra.domain.TtsEngine
 import com.mienaiknife.narra.domain.TtsState
 import com.mienaiknife.narra.domain.models.Article
+import com.mienaiknife.narra.domain.models.ContentBlock
+import com.mienaiknife.narra.domain.models.RichText
 import com.mienaiknife.narra.domain.models.SpeakableText
 import com.mienaiknife.narra.domain.repository.ArticleRepository
 import com.mienaiknife.narra.service.PlaybackService
@@ -176,6 +178,33 @@ class PlaybackManagerTest {
         val startedService = shadowOf(application).nextStartedService
         assertNotNull("PlaybackService was not started", startedService)
         assertEquals(PlaybackService::class.java.name, startedService.component?.className)
+    }
+
+    @Test
+    fun `a play request made before restore starts the restored article`() {
+        val article = Article(
+            id = "article-1",
+            title = "Title",
+            source = "Source",
+            content = "<p>one two three</p>",
+            isInQueue = true,
+        )
+        val blocks = listOf(ContentBlock.Paragraph(RichText("one two three")))
+
+        // A widget action can cold-start the process and request play before PlaybackManager's
+        // asynchronous last-article restore finishes. The restore is paused by default, so the
+        // request has to survive it.
+        manager.togglePlayPause()
+        manager.setCurrentArticle(article, blocks = blocks, playWhenReady = false)
+
+        val deadline = System.currentTimeMillis() + 2_000L
+        while (!ttsPlayer.playWhenReady && System.currentTimeMillis() < deadline) {
+            dispatcher.scheduler.advanceUntilIdle()
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
+
+        assertTrue("the restored article should start playing", ttsPlayer.playWhenReady)
     }
 
     @Test

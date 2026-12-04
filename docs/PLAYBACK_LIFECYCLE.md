@@ -44,7 +44,7 @@ true, including resumes that do not go through the play button (tapping a word i
 
 ## The Playback Flow
 
-1. **Initialization**: When the app starts, `PlaybackManager` restores the last played article from `PlaybackSettingsManager`.
+1. **Initialization**: When the app starts, `PlaybackManager` restores the last played article from `PlaybackSettingsManager`. A widget or media-button action can cold-start the process and request play before that asynchronous restore finishes; `PlaybackManager` keeps the request pending and starts the restored article once it is prepared.
 2. **Loading Content**: When an article is selected, `PlaybackManager` parses the HTML content into `ContentBlock`s and hands the speakable text to `TtsPlayer`.
 3. **Synthesis & Playback**:
     - `TtsPlayer` requests audio focus.
@@ -54,8 +54,8 @@ true, including resumes that do not go through the play button (tapping a word i
       first `TtsState.Speaking` event (or an error/end). Sherpa-ONNX can spend several seconds
       synthesizing that first sentence; reporting `STATE_READY` early made `isPlaying` true and
       showed the pause icon while the user still heard silence. `PlaybackManager.isBuffering`
-      mirrors it, so the reader controls, mini player and queue rows swap their play/pause icon
-      for a spinner.
+      mirrors it, so the reader controls, mini player, queue rows, and home-screen widget swap
+      their play/pause icon for a spinner.
     - Once the engine is producing audio, `TtsPlayer` updates its playback state to `STATE_READY`,
       allowing `PlaybackService` to enter the foreground.
 4. **Synchronization**: As the `TtsEngine` speaks, it reports word-level progress. `TtsPlayer` translates these into `PositionInfo` updates, which the UI uses to highlight the current word/paragraph. Character offsets are mapped back through `SpeakableText.mapTtsRangeToOriginal`, not by mapping the two endpoints independently: a spoken range that overlaps a shortened-link replacement (for example any word of "link to example.com") highlights the whole original URL instead of a slice of it. While a paragraph is current but the engine has not reported a word yet (buffering, the first word after a paragraph change, or the gap after `Finished`), `TtsPlayer` reports the word at the resume offset so on-screen text always has a word highlight. Image alt text is the exception: it has no on-screen word, so the reader tints the block instead.

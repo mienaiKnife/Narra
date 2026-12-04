@@ -627,8 +627,11 @@ padding and separate stacked text fields with `fieldGap`.
 - **Widget:** the Glance widget is dark-only. It uses `NarraWidget.DarkThemeColors` (the app's
   `DarkColorScheme`), 12 dp corners, and the same background/surface pairing as the app. Glance
   cannot read `LocalNarraSpacing`, so the widget keeps its own dp values — stay on the 4 dp grid
-  when changing them. Widget playback actions must use direct `Intent` signals to
-  `PlaybackService`; see [PLAYBACK_LIFECYCLE.md](PLAYBACK_LIFECYCLE.md) and
+  when changing them. While the player is buffering, including Sherpa model loading and
+  first-sentence synthesis, the play/pause slot shows an indeterminate `CircularProgressIndicator`
+  in `primary`; the slot stays tappable so it can still cancel playback. Widget playback actions
+  must use direct `Intent` signals to `PlaybackService`; see
+  [PLAYBACK_LIFECYCLE.md](PLAYBACK_LIFECYCLE.md) and
   [samsung-media-session-fixes.md](samsung-media-session-fixes.md).
 
 ## Accessibility and Localization
