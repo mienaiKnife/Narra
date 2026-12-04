@@ -133,9 +133,54 @@ class ForcedAlignmentMappingTest {
             SherpaTtsEngine.WordBoundary(6, 7, 600, 700),
         )
 
-        val merged = SherpaTtsEngine.mergeAdjacentBoundaries(boundaries)
+        val merged = SherpaTtsEngine.mergeAdjacentBoundaries(boundaries, "ChatGPT")
 
         assertEquals(listOf(SherpaTtsEngine.WordBoundary(0, 7, 0, 700)), merged)
+    }
+
+    @Test
+    fun `keeps words joined by an em dash as separate highlights`() {
+        // The normalizer reads an em dash as ", ", so the token before it maps back to the word
+        // plus the dash and the next token starts on the following letter. Their ranges touch, but
+        // they are two displayed words and must stay two highlights.
+        val text = "Press photograph—annotated"
+        val speech = SpeechTextNormalizer.normalize(text)
+        val boundaries = SherpaTtsEngine.spokenTokens(speech.text).mapIndexed { index, token ->
+            SherpaTtsEngine.WordBoundary(token.first, token.last + 1, index * 100, index * 100 + 80)
+        }
+
+        val mapped = SherpaTtsEngine.mergeAdjacentBoundaries(
+            SherpaTtsEngine.mapToSource(speech, boundaries),
+            text,
+        )
+
+        assertEquals(
+            listOf(
+                SherpaTtsEngine.WordBoundary(0, 5, 0, 80),
+                SherpaTtsEngine.WordBoundary(6, 17, 100, 180),
+                SherpaTtsEngine.WordBoundary(17, 26, 200, 280),
+            ),
+            mapped,
+        )
+    }
+
+    @Test
+    fun `does not highlight the parentheses around a word`() {
+        // The normalizer separates the brackets from the word for pronunciation. The estimator must
+        // not turn them into boundaries, and the merge must not pull them into the word highlight.
+        val text = "Read the note (parenthetical) now"
+        val speech = SpeechTextNormalizer.normalize(text)
+        val boundaries = SherpaTtsEngine.estimateWordBoundaries(speech.text, 1000, null)
+
+        val mapped = SherpaTtsEngine.mergeAdjacentBoundaries(
+            SherpaTtsEngine.mapToSource(speech, boundaries),
+            text,
+        )
+
+        assertEquals(
+            listOf("Read", "the", "note", "parenthetical", "now"),
+            mapped.map { text.substring(it.startChar, it.endChar) },
+        )
     }
 
     @Test
@@ -145,13 +190,13 @@ class ForcedAlignmentMappingTest {
             SherpaTtsEngine.WordBoundary(3, 6, 100, 250),
         )
 
-        assertEquals(boundaries, SherpaTtsEngine.mergeAdjacentBoundaries(boundaries))
+        assertEquals(boundaries, SherpaTtsEngine.mergeAdjacentBoundaries(boundaries, "Hello world"))
     }
 
     @Test
     fun `merging an empty or single boundary list keeps it unchanged`() {
-        assertTrue(SherpaTtsEngine.mergeAdjacentBoundaries(emptyList()).isEmpty())
+        assertTrue(SherpaTtsEngine.mergeAdjacentBoundaries(emptyList(), "word").isEmpty())
         val single = listOf(SherpaTtsEngine.WordBoundary(0, 5, 0, 100))
-        assertEquals(single, SherpaTtsEngine.mergeAdjacentBoundaries(single))
+        assertEquals(single, SherpaTtsEngine.mergeAdjacentBoundaries(single, "Hello"))
     }
 }

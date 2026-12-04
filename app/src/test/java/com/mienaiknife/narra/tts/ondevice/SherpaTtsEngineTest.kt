@@ -42,6 +42,34 @@ class SherpaTtsEngineTest {
     }
 
     @Test
+    fun testPhonemeInputIsSupportedWhereTheNativeApiSupportsIt() {
+        listOf(
+            TtsModelType.VITS,
+            TtsModelType.MATCHA,
+            TtsModelType.KOKORO,
+            TtsModelType.KITTEN,
+        ).forEach { type ->
+            assertTrue("$type should accept phoneme_codepoints", SherpaTtsEngine.supportsPhonemeInput(type))
+        }
+
+        listOf(
+            TtsModelType.ZIPVOICE,
+            TtsModelType.POCKET,
+            TtsModelType.SUPERTONIC,
+        ).forEach { type ->
+            assertFalse("$type should keep the text path", SherpaTtsEngine.supportsPhonemeInput(type))
+        }
+    }
+
+    @Test
+    fun testPronunciationFallbackIsEnglishOnly() {
+        assertTrue(SherpaTtsEngine.hasPronunciationFallback("en"))
+        assertTrue(SherpaTtsEngine.hasPronunciationFallback("en-US"))
+        assertFalse(SherpaTtsEngine.hasPronunciationFallback("de"))
+        assertFalse(SherpaTtsEngine.hasPronunciationFallback("fr-FR"))
+    }
+
+    @Test
     fun testEstimateWordBoundaries() {
         val text = "Hello world"
         val totalSamples = 1000
@@ -66,6 +94,34 @@ class SherpaTtsEngineTest {
         assertEquals(11, boundaries[1].endChar)
         assertEquals(553, boundaries[1].startSample)
         assertEquals(1000, boundaries[1].endSample)
+    }
+
+    @Test
+    fun testEstimateWordBoundariesSkipsStandalonePunctuation() {
+        // The normalizer separates parentheses from words, so the estimator sees "(", ")" as
+        // tokens of their own. They are not words and must not get a highlight boundary.
+        val text = "Some ( parenthetical ) words"
+
+        val boundaries = SherpaTtsEngine.estimateWordBoundaries(text, 1000, null)
+
+        assertEquals(
+            listOf("Some", "parenthetical", "words"),
+            boundaries.map { text.substring(it.startChar, it.endChar) },
+        )
+    }
+
+    @Test
+    fun testEstimateWordBoundariesExcludesQuotesAttachedToWords() {
+        // The normalizer keeps an apostrophe used as a single quote attached to the word so
+        // contractions stay pronounceable; the highlight still covers only the word.
+        val text = "He said 'hello' now"
+
+        val boundaries = SherpaTtsEngine.estimateWordBoundaries(text, 1000, null)
+
+        assertEquals(
+            listOf("He", "said", "hello", "now"),
+            boundaries.map { text.substring(it.startChar, it.endChar) },
+        )
     }
 
     @Test
@@ -252,6 +308,58 @@ class SherpaTtsEngineTest {
             assertTrue("range is whitespace only: $range", text.substring(range).isNotBlank())
             previousLast = range.last
         }
+    }
+
+    @Test
+    fun testSplitIntoSentencesSplitsLongSentenceAtClauseBoundaries() {
+        // A phone synthesizes this voice at ~1.5x real time and a segment is only delivered to
+        // playback once it is fully synthesized, so a sentence this long used to delay its own
+        // first sample by several seconds.
+        val text = "Shared on X by someone with the caption, “Chicken after arriving at Antilia,” " +
+            "this almost certainly AI-generated image purports to show a billionaire eating a plate " +
+            "of chicken at his family’s Mumbai residence (x.com)."
+        val pieces = SherpaTtsEngine.splitIntoSentences(text, minWords = 1).map { text.substring(it) }
+
+        assertTrue("expected the long sentence to be split: $pieces", pieces.size > 1)
+        assertEquals(text, pieces.joinToString(" "))
+        pieces.forEach { piece ->
+            assertEquals(piece.trim(), piece)
+            assertTrue("piece too long (${piece.length}): $piece", piece.length <= 145)
+        }
+    }
+
+    @Test
+    fun testSplitIntoSentencesLeavesLongParentheticalWithoutOutsideBreakWhole() {
+        // The only commas are inside the parentheses; cutting there would split an aside mid-way.
+        val text = "This sentence has a long aside (which contains, among other things, a great many " +
+            "commas and digressions) and then continues well beyond the character limit."
+        assertTrue(text.length > 145)
+        val sentences = SherpaTtsEngine.splitIntoSentences(text, minWords = 1).map { text.substring(it) }
+
+        assertEquals(listOf(text), sentences)
+    }
+
+    @Test
+    fun testSplitIntoSentencesDoesNotSplitInsideNumbers() {
+        val text = "The price rose from 1,000 to 2,000, which surprised everyone, and the report " +
+            "explained the reasoning at length in an appendix for the curious."
+        val pieces = SherpaTtsEngine.splitIntoSentences(text, minWords = 1).map { text.substring(it) }
+
+        assertTrue(pieces.size > 1)
+        assertEquals(text, pieces.joinToString(" "))
+        assertTrue(pieces.none { it.startsWith("000") })
+        assertTrue(pieces.any { it.contains("from 1,000 to 2,000") })
+    }
+
+    @Test
+    fun testSplitIntoSentencesLeavesSegmentWithoutClausePunctuationWhole() {
+        val text = "This very long sentence deliberately avoids every kind of clause punctuation so " +
+            "there is nowhere sensible to divide it without cutting a phrase apart mid way through " +
+            "the sentence and changing how it is spoken."
+        assertTrue(text.length > 145)
+        val sentences = SherpaTtsEngine.splitIntoSentences(text, minWords = 1).map { text.substring(it) }
+
+        assertEquals(listOf(text), sentences)
     }
 
     @Test

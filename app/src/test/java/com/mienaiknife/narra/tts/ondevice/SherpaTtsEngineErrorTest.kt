@@ -21,12 +21,14 @@ import com.mienaiknife.narra.domain.repository.ModelRepository
 import com.mienaiknife.narra.playback.PlaybackSettingsManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -62,6 +64,13 @@ class SherpaTtsEngineErrorTest {
         Dispatchers.resetMain()
     }
 
+    /** Simulates the settings flow having emitted a selected voice while it is still loading. */
+    private fun selectModel(modelId: String) {
+        val field = SherpaTtsEngine::class.java.getDeclaredField("selectedModelId")
+        field.isAccessible = true
+        field.set(engine, modelId)
+    }
+
     @Test
     fun testSpeakTransitionsToErrorStateWhenNoModelSelected() {
         // Force the state to Idle to test our change specifically.
@@ -92,6 +101,33 @@ class SherpaTtsEngineErrorTest {
     }
 
     @Test
+    fun testSpeakDuringInitializationDoesNotReportMissingModel() {
+        // A freshly constructed engine starts in `Initializing` after a voice has been selected;
+        // that means the voice is still loading, not that no voice was selected.
+        selectModel("model")
+        engine.speak("Hello", "1")
+
+        assertTrue(engine.state.value is TtsState.Initializing)
+    }
+
+    @Test
+    fun testEnqueueDuringInitializationDoesNotReportMissingModel() {
+        selectModel("model")
+        engine.enqueue("Hello", "1")
+
+        assertTrue(engine.state.value is TtsState.Initializing)
+    }
+
+    @Test
+    fun testSpeakErrorsWhenInitializingWithoutASelectedModel() {
+        // The engine starts `Initializing`, but until the settings flow reveals a selected voice,
+        // starting playback must still report the missing model instead of waiting forever.
+        engine.speak("Hello", "1")
+
+        assertTrue(engine.state.value is TtsState.Error)
+    }
+
+    @Test
     fun testSpeakErrorsWhenNoModelSelectedEvenIfStateIsNotIdle() {
         val stateField = SherpaTtsEngine::class.java.getDeclaredField("_state")
         stateField.isAccessible = true
@@ -108,5 +144,35 @@ class SherpaTtsEngineErrorTest {
         engine.release()
 
         assertEquals(TtsState.Idle, engine.state.value)
+    }
+
+    @Test
+    fun testStopRestartsWorkersInsteadOfLeavingSynthesisBlocked() {
+        val startLoops = SherpaTtsEngine::class.java.getDeclaredMethod("startLoops")
+        startLoops.isAccessible = true
+        startLoops.invoke(engine)
+
+        val synthesisJobField = SherpaTtsEngine::class.java.getDeclaredField("synthesisJob")
+        synthesisJobField.isAccessible = true
+        val playbackJobField = SherpaTtsEngine::class.java.getDeclaredField("playbackJob")
+        playbackJobField.isAccessible = true
+
+        try {
+            val oldSynthesis = synthesisJobField.get(engine) as Job
+            val oldPlayback = playbackJobField.get(engine) as Job
+
+            engine.stop()
+
+            val newSynthesis = synthesisJobField.get(engine) as Job
+            val newPlayback = playbackJobField.get(engine) as Job
+            assertNotSame(oldSynthesis, newSynthesis)
+            assertNotSame(oldPlayback, newPlayback)
+            assertTrue(oldSynthesis.isCancelled)
+            assertTrue(oldPlayback.isCancelled)
+            assertTrue(newSynthesis.isActive)
+            assertTrue(newPlayback.isActive)
+        } finally {
+            engine.release()
+        }
     }
 }

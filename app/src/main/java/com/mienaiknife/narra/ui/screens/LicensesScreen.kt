@@ -54,6 +54,12 @@ fun LicensesScreen(onBack: () -> Unit) {
     val libraries = listOf(
         Library("Android Jetpack", "Google", "Apache 2.0"),
         Library("Apache Commons Compress", "Apache Software Foundation", "Apache 2.0"),
+        Library(
+            "CMU Flite letter-to-sound rules",
+            "Carnegie Mellon University / Sun Microsystems",
+            "BSD-style",
+            R.raw.license_freetts,
+        ),
         Library("Coil", "Coil Contributors", "Apache 2.0"),
         Library("Dagger Hilt", "Google", "Apache 2.0"),
         Library("DataStore", "Google", "Apache 2.0"),

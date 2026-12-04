@@ -23,6 +23,7 @@ import android.media.AudioTrack
 import android.os.Build
 import android.util.Log
 import com.k2fsa.sherpa.onnx.*
+import com.mienaiknife.narra.data.repositories.ModelLexicons
 import com.mienaiknife.narra.domain.TtsEngine
 import com.mienaiknife.narra.domain.TtsErrorReason
 import com.mienaiknife.narra.domain.TtsState
@@ -33,6 +34,7 @@ import com.mienaiknife.narra.domain.models.SherpaVoiceParams
 import com.mienaiknife.narra.domain.models.TtsModel
 import com.mienaiknife.narra.domain.models.TtsModelType
 import com.mienaiknife.narra.domain.models.defaultVoiceParams
+import com.mienaiknife.narra.domain.models.isHighlightSeparatorAt
 import com.mienaiknife.narra.domain.models.renderKeyFor
 import com.mienaiknife.narra.domain.repository.CustomPronunciationRepository
 import com.mienaiknife.narra.domain.repository.ModelRepository
@@ -111,6 +113,14 @@ class SherpaTtsEngine @Inject constructor(
     private var lexiconIndex: LexiconIndex? = null
 
     /**
+     * Builds pre-phonemized input for sentences the lexicon cannot pronounce. `null` when the
+     * selected model has no `phoneme_codepoints` path, when the lexicon is missing, or when the
+     * phoneme data could not be loaded; in that case the engine keeps the text/spelling path.
+     */
+    @Volatile
+    private var phonemePlanner: PhonemePlanner? = null
+
+    /**
      * Exact word timings from Sherpa-ONNX's forced aligner. Opened lazily once the language's
      * alignment package has been downloaded; `null` while it is missing, loading, or unsupported,
      * in which case [estimateWordBoundaries] provides the timings.
@@ -173,6 +183,15 @@ class SherpaTtsEngine @Inject constructor(
     private var playbackJob: Job? = null
     private var monitorJob: Job? = null
     private var currentModelId: String? = null
+
+    /**
+     * Voice chosen in settings, set as soon as the settings flow is collected. Unlike
+     * [currentModelId] it is non-null while that voice's native engine is still loading, which is
+     * what tells [isAvailableForRequests] that a request should wait rather than report a missing
+     * voice.
+     */
+    @Volatile
+    private var selectedModelId: String? = null
     private var lastSettingsSignature: Triple<String?, SherpaVoiceParams, List<CustomPronunciation>>? = null
 
     /** Native-config values this app applies to the current model; unsupported ones are cleared. */
@@ -291,6 +310,7 @@ class SherpaTtsEngine @Inject constructor(
         // These take effect without rebuilding the model.
         extraPauseMs = settings.params.extraPauseMs
         currentSpeakerId = settings.params.speakerId
+        selectedModelId = settings.modelId
 
         val renderKey = settings.params.renderKeyFor(settings.modelType)
         val signature = Triple(settings.modelId, renderKey, settings.pronunciations)
@@ -329,6 +349,7 @@ class SherpaTtsEngine @Inject constructor(
                     tts?.release()
                     tts = null
                     lexiconIndex = null
+                    phonemePlanner = null
                 }
                 synchronized(this@SherpaTtsEngine) {
                     currentSampleRate = -1
@@ -394,10 +415,13 @@ class SherpaTtsEngine @Inject constructor(
                     }
                     // Index the words before publishing `tts`: the synthesis loop uses this to
                     // rewrite out-of-vocabulary words the native frontend would silently drop.
-                    lexiconIndex = loadLexiconIndex(path)
+                    val index = loadLexiconIndex(path)
+                    lexiconIndex = index
+                    phonemePlanner = loadPhonemePlanner(modelMetadata, modelPath, path, index)
                     path
                 } else {
                     lexiconIndex = null
+                    phonemePlanner = null
                     ""
                 }
 
@@ -443,6 +467,33 @@ class SherpaTtsEngine @Inject constructor(
     } catch (e: Exception) {
         Log.e("SherpaTtsEngine", "Could not index the pronunciation lexicon: $lexiconPath", e)
         null
+    }
+
+    /**
+     * Builds the optional pre-phonemized path. A failure here is not fatal: the engine keeps the
+     * text/spelling path, which is the same behavior as before this feature.
+     */
+    private fun loadPhonemePlanner(
+        model: TtsModel,
+        modelPath: String,
+        lexiconPath: String,
+        index: LexiconIndex?,
+    ): PhonemePlanner? {
+        if (index == null || !supportsPhonemeInput(model.type)) return null
+        if (!hasPronunciationFallback(model.language)) return null
+        return try {
+            val pronunciations = LexiconPronunciations.load(File(lexiconPath), index.singleWordHashes())
+            val inventory = ModelPhoneInventory.load(File(modelPath, "tokens.txt")) ?: return null
+            PhonemePlanner(
+                index = index,
+                pronunciations = pronunciations,
+                g2p = EnglishLtsGraphemeToPhoneme(),
+                inventory = inventory,
+            )
+        } catch (e: Exception) {
+            Log.e("SherpaTtsEngine", "Could not prepare the phoneme fallback", e)
+            null
+        }
     }
 
     internal fun createModelConfig(
@@ -644,9 +695,10 @@ class SherpaTtsEngine @Inject constructor(
                 if (request.sessionId != currentSessionId.get()) continue
                 val eventChannel = Channel<AudioStreamEvent>(EVENT_CHANNEL_CAPACITY)
                 try {
-                    // Digits and OOV words are not pronounceable by the 2.x lexicon, so rewrite
-                    // them before synthesis and keep the mapping for highlighting.
-                    val speech = SpeechTextPreparer.prepare(request.text, lexiconIndex)
+                    // Normalize once, then work one sentence at a time. A sentence that needs the
+                    // letter-to-sound fallback goes through `phoneme_codepoints`; every other
+                    // sentence keeps the native lexicon path (and its current prosody).
+                    val normalized = SpeechTextNormalizer.normalize(request.text)
 
                     val sampleRate = synchronized(nativeEngineLock) {
                         if (request.sessionId != currentSessionId.get()) null else tts?.sampleRate()
@@ -664,7 +716,7 @@ class SherpaTtsEngine @Inject constructor(
                         ),
                     )
 
-                    if (speech.text.isBlank()) {
+                    if (normalized.text.isBlank()) {
                         eventChannel.send(AudioStreamEvent.Finished)
                         continue
                     }
@@ -680,11 +732,39 @@ class SherpaTtsEngine @Inject constructor(
                     )
 
                     var framesGenerated = 0
-                    val sentences = splitIntoSentences(speech.text)
+                    val planner = phonemePlanner
+                    val sentences = splitIntoSentences(normalized.text)
                     for ((sentenceIndex, sentence) in sentences.withIndex()) {
                         if (request.sessionId != currentSessionId.get()) break
-                        val sentenceText = speech.text.substring(sentence.first, sentence.last + 1)
-                        if (sentenceText.none { it.isLetterOrDigit() }) continue
+                        val sentenceSpeech = normalized.slice(sentence)
+                        if (sentenceSpeech.text.none { it.isLetterOrDigit() }) continue
+
+                        // A non-null plan means at least one word needed pre-phonemized input
+                        // (G2P, a generated plural/possessive suffix, or spelling). Its phones are
+                        // for the whole sentence, so the text argument must be empty. A planner
+                        // failure must not break playback: fall back to the text path.
+                        val phonemePlan = try {
+                            planner?.plan(sentenceSpeech.text)
+                        } catch (e: Exception) {
+                            Log.e("SherpaTtsEngine", "Phoneme planning failed; using text", e)
+                            null
+                        }
+                        var boundarySpeech = sentenceSpeech
+                        var sentenceText = sentenceSpeech.text
+                        var generationText = sentenceText
+                        var generationConfig = genConfig
+                        if (phonemePlan != null) {
+                            if (nativeDebugLogging) {
+                                Log.d("SherpaTtsEngine", "Phoneme fallback: ${sentenceSpeech.text.take(80)}")
+                            }
+                            generationText = ""
+                            generationConfig = genConfig.copy(phonemeCodepoints = arrayOf(phonemePlan))
+                        } else {
+                            val rewritten = SpeechTextPreparer.prepareNormalized(sentenceSpeech, lexiconIndex)
+                            boundarySpeech = rewritten
+                            sentenceText = rewritten.text
+                            generationText = sentenceText
+                        }
 
                         // One `generate` call per sentence segment. Sherpa's frontend already runs
                         // sentence by sentence (`maxNumSentences = 1`), so this does not change the
@@ -704,27 +784,50 @@ class SherpaTtsEngine @Inject constructor(
                         // Hold the native-engine lock while generating. A reload that arrives now
                         // bumps the session (the callback returns 0), then waits here for this
                         // call to return before releasing the engine.
-                        val generated = synchronized(nativeEngineLock) {
+                        fun generate(text: String, config: GenerationConfig): Boolean = synchronized(nativeEngineLock) {
                             if (request.sessionId != currentSessionId.get()) return@synchronized false
                             val engine = tts ?: return@synchronized false
-                            engine.generateWithConfigAndCallback(sentenceText, genConfig, callback)
+                            engine.generateWithConfigAndCallback(text, config, callback)
                             true
                         }
+
+                        var generated = generate(generationText, generationConfig)
                         if (!generated) break
+
+                        if (phonemePlan != null && sentenceFrames == 0) {
+                            // The model rejected the phoneme input (for example a non-Piper VITS
+                            // variant). Keep the word audible by falling back to the text path.
+                            Log.w(
+                                "SherpaTtsEngine",
+                                "Phoneme synthesis returned no audio; retrying with text" +
+                                    (if (nativeDebugLogging) ": ${sentenceSpeech.text.take(80)}" else ""),
+                            )
+                            chunks.clear()
+                            sentenceFrames = 0
+                            val rewritten = SpeechTextPreparer.prepareNormalized(sentenceSpeech, lexiconIndex)
+                            boundarySpeech = rewritten
+                            sentenceText = rewritten.text
+                            generationText = sentenceText
+                            generationConfig = genConfig
+                            generated = generate(generationText, generationConfig)
+                            if (!generated) break
+                        }
 
                         val sentenceSamples = concatenate(chunks, sentenceFrames)
                         // Prefer exact timings from the forced aligner; the character-weight
                         // estimate covers the first playback (while the package downloads) and any
                         // utterance the aligner cannot match.
-                        val aligned = alignSentence(sentenceSamples, sampleRate, sentenceText)
+                        val aligned = if (sentenceFrames > 0) {
+                            alignSentence(sentenceSamples, sampleRate, sentenceText)
+                        } else {
+                            null
+                        }
                         val alignedBoundaries = aligned
                             ?.let { alignedWordBoundaries(sentenceText, it, sampleRate, sentenceFrames) }
                             ?.takeIf { it.isNotEmpty() }
                         val boundaries = (alignedBoundaries ?: estimateWordBoundaries(sentenceText, sentenceFrames, sentenceSamples))
                             .map { boundary ->
                                 boundary.copy(
-                                    startChar = boundary.startChar + sentence.first,
-                                    endChar = boundary.endChar + sentence.first,
                                     startSample = boundary.startSample + framesGenerated,
                                     endSample = boundary.endSample + framesGenerated,
                                 )
@@ -733,7 +836,11 @@ class SherpaTtsEngine @Inject constructor(
                         // Boundaries go first so playback has them before the audio is queued.
                         // Merging restores one highlight per displayed word when the speech text
                         // split it (`ChatGPT` -> `c h a t g p t`, `multimodal` -> `multi modal`).
-                        val mapped = mergeAdjacentBoundaries(mapToSource(speech, boundaries))
+                        // The uncovered paragraph text keeps words joined by a dash separate.
+                        val mapped = mergeAdjacentBoundaries(
+                            mapToSource(boundarySpeech, boundaries),
+                            request.text,
+                        )
                         if (mapped.isNotEmpty()) {
                             eventChannel.send(AudioStreamEvent.Boundaries(mapped))
                         }
@@ -1103,6 +1210,9 @@ class SherpaTtsEngine @Inject constructor(
             if (framesBufferedForStream > 0 && stream.sessionId == currentSessionId.get()) {
                 playbackTrack?.let { tryStartPlayback(it, force = true) }
             }
+        } catch (e: CancellationException) {
+            // The worker was restarted by stop()/release()/initialization; this is not a failure.
+            throw e
         } catch (e: Exception) {
             Log.e("SherpaTtsEngine", "Playback failed", e)
             _state.value = TtsState.Error(e.message ?: "Playback failed")
@@ -1133,8 +1243,8 @@ class SherpaTtsEngine @Inject constructor(
     }
 
     override fun speak(text: String, utteranceId: String) {
-        if (tts == null) {
-            _state.value = TtsState.Error("No Sherpa-ONNX model selected", TtsErrorReason.NO_MODEL_SELECTED)
+        if (!isAvailableForRequests()) {
+            reportNoModelSelected()
             return
         }
         stop()
@@ -1142,14 +1252,26 @@ class SherpaTtsEngine @Inject constructor(
     }
 
     override fun enqueue(text: String, utteranceId: String) {
-        if (tts == null) {
-            _state.value = TtsState.Error("No Sherpa-ONNX model selected", TtsErrorReason.NO_MODEL_SELECTED)
+        if (!isAvailableForRequests()) {
+            reportNoModelSelected()
             return
         }
         // Never `trySend` into the bounded `utteranceQueue`: a full queue would silently drop the
         // paragraph. The single forwarder coroutine drains this hand-off queue in order and applies
         // backpressure on our behalf.
         pendingRequests.trySend(UtteranceRequest(text, utteranceId, currentSessionId.get()))
+    }
+
+    /**
+     * Whether a request can be accepted. While the model is loading, [tts] is still `null` but a
+     * voice *is* selected; rejecting the request there made switching from Android TTS to Sherpa
+     * show "no voice selected" whenever playback started during the load. The request is kept in
+     * [pendingRequests] and `startLoops` drains it once initialization finishes.
+     */
+    private fun isAvailableForRequests(): Boolean = tts != null || (selectedModelId != null && _state.value is TtsState.Initializing)
+
+    private fun reportNoModelSelected() {
+        _state.value = TtsState.Error("No Sherpa-ONNX model selected", TtsErrorReason.NO_MODEL_SELECTED)
     }
 
     override fun stop() {
@@ -1183,6 +1305,16 @@ class SherpaTtsEngine @Inject constructor(
 
         if (_state.value !is TtsState.Initializing) {
             _state.value = TtsState.Ready
+        }
+
+        // Bounded queues make the synthesis loop suspend in `send()` when playback is not
+        // draining, and draining those queues cannot wake a coroutine that is already suspended on
+        // the per-stream event channel. That channel's consumer stops as soon as the session above
+        // changes, so without cancelling the worker here the synthesis loop stays blocked forever
+        // and every later `speak()`/`enqueue()` waits behind it in `utteranceQueue`. Restart the
+        // loops for the new session; they are idle until the next request arrives.
+        if (synthesisJob?.isActive == true || playbackJob?.isActive == true) {
+            startLoops()
         }
     }
 
@@ -1237,6 +1369,7 @@ class SherpaTtsEngine @Inject constructor(
             tts?.release()
             tts = null
             lexiconIndex = null
+            phonemePlanner = null
         }
         currentLanguage = null
         releaseForcedAligner()
@@ -1260,9 +1393,10 @@ class SherpaTtsEngine @Inject constructor(
     /**
      * Empties every queue between `enqueue` and the playback loop.
      *
-     * `stop()` and a model reload are not coroutines, so they cannot close a channel a producer is
-     * suspended in; draining is safe because producers check `currentSessionId` themselves and a
-     * closed stream channel is handled as "obsolete audio" in the synthesis loop.
+     * Draining frees a producer suspended in `synthesizedQueue.send`, but it cannot wake one that is
+     * already blocked on a per-stream event channel; [stop] and a model reload cancel the worker
+     * loops for that. Producers also check `currentSessionId` themselves, and a closed stream
+     * channel is handled as "obsolete audio" in the synthesis loop.
      */
     private fun drainQueues() {
         while (utteranceQueue.tryReceive().isSuccess) { /* consume */ }
@@ -1325,22 +1459,43 @@ class SherpaTtsEngine @Inject constructor(
 
         /** Whitespace tokens the aligner can match: it ignores punctuation-only tokens. */
         internal fun spokenTokens(text: String): List<IntRange> = SPOKEN_TOKEN.findAll(text)
-            .map { it.range }
+            .mapNotNull { it.range.trimWordSeparators(text) }
             .filter { range -> range.any { text[it].isLetterOrDigit() } }
             .toList()
+
+        /**
+         * Drops quote marks and brackets that hug a token (`'quoted'`, `(word)`) so the highlight
+         * covers the word, not the wrapping punctuation. Apostrophes inside a word (`don't`) are not
+         * separators, so they survive.
+         */
+        private fun IntRange.trimWordSeparators(text: String): IntRange? {
+            var start = first
+            var end = last
+            while (start <= end && text.isHighlightSeparatorAt(start)) start++
+            while (end >= start && text.isHighlightSeparatorAt(end)) end--
+            return if (start <= end) start..end else null
+        }
 
         /**
          * Merges boundaries whose displayed ranges touch or overlap. One displayed word can be
          * spoken as several tokens — [SpeechTextPreparer] spells an unknown name
          * (`ChatGPT` -> `c h a t g p t`) or splits a compound (`multimodal` -> `multi modal`) — and
          * each token maps back into the same word, so they must become a single highlight.
+         *
+         * Touching ranges are only merged when the character they meet on is part of a word. A
+         * typographic dash is rewritten to `", "` for pronunciation, so the token before it ends on
+         * the dash and the next token starts on the following letter; those ranges touch but are
+         * two displayed words (`photograph—annotated`) and must stay separate highlights.
          */
-        internal fun mergeAdjacentBoundaries(boundaries: List<WordBoundary>): List<WordBoundary> {
+        internal fun mergeAdjacentBoundaries(
+            boundaries: List<WordBoundary>,
+            sourceText: String,
+        ): List<WordBoundary> {
             if (boundaries.size < 2) return boundaries
             val merged = ArrayList<WordBoundary>(boundaries.size)
             for (boundary in boundaries) {
                 val previous = merged.lastOrNull()
-                if (previous != null && boundary.startChar <= previous.endChar) {
+                if (previous != null && shouldMerge(previous, boundary, sourceText)) {
                     merged[merged.lastIndex] = previous.copy(
                         endChar = maxOf(previous.endChar, boundary.endChar),
                         endSample = maxOf(previous.endSample, boundary.endSample),
@@ -1350,6 +1505,26 @@ class SherpaTtsEngine @Inject constructor(
                 }
             }
             return merged
+        }
+
+        /**
+         * Whether [boundary] is another slice of the word [previous] highlights.
+         *
+         * Overlapping ranges always belong together. Ranges that only touch belong together unless
+         * the character before the meeting point separates words, which keeps a dash between two
+         * words from swallowing both into one highlight.
+         */
+        private fun shouldMerge(
+            previous: WordBoundary,
+            boundary: WordBoundary,
+            sourceText: String,
+        ): Boolean {
+            if (boundary.startChar < previous.endChar) return true
+            if (boundary.startChar > previous.endChar) return false
+            val lastChar = previous.endChar - 1
+            val separated = (lastChar in sourceText.indices && sourceText.isHighlightSeparatorAt(lastChar)) ||
+                (boundary.startChar in sourceText.indices && sourceText.isHighlightSeparatorAt(boundary.startChar))
+            return !separated
         }
 
         /**
@@ -1541,7 +1716,75 @@ class SherpaTtsEngine @Inject constructor(
             }
             if (start < text.length) addSentence(text, start, text.length, sentences)
 
-            return mergeShortSentences(text, sentences, minWords)
+            return splitLongSegments(text, mergeShortSentences(text, sentences, minWords))
+        }
+
+        /**
+         * Longest segment handed to one `generate` call.
+         *
+         * A segment is delivered to playback only after it has been fully synthesized and aligned,
+         * and phones synthesize this voice at roughly 1.5x real time. A 350-character sentence
+         * therefore kept its own first sample back for many seconds, which playback heard as
+         * silence at the start of that sentence once the preceding (short) paragraph had finished.
+         * Splitting at clause punctuation shortens the wait for the first sample while leaving
+         * ordinary sentences untouched.
+         */
+        private const val MAX_SEGMENT_CHARS = 140
+
+        /** Shortest piece a clause split may produce, so "Yes," does not become its own segment. */
+        private const val MIN_CLAUSE_CHARS = 50
+
+        /** Punctuation that can end a clause without ending the sentence. */
+        private const val CLAUSE_BREAKS = ",;:—–…"
+
+        /**
+         * Splits segments longer than [MAX_SEGMENT_CHARS] at the last clause boundary that fits, so
+         * the engine starts producing audio sooner. The split never falls inside parentheses,
+         * brackets or a token ("1,000", "https://…"), and a segment without a usable boundary is
+         * left whole rather than cut mid-phrase.
+         */
+        private fun splitLongSegments(
+            text: String,
+            segments: List<IntRange>,
+        ): List<IntRange> {
+            if (segments.isEmpty()) return segments
+            val result = ArrayList<IntRange>(segments.size)
+            for (segment in segments) {
+                var start = segment.first
+                while (segment.last - start + 1 > MAX_SEGMENT_CHARS) {
+                    val limit = minOf(start + MAX_SEGMENT_CHARS, segment.last)
+                    var splitEnd = -1
+                    var openBrackets = 0
+                    for (index in start..limit) {
+                        when (text[index]) {
+                            '(', '[' -> openBrackets++
+                            ')', ']' -> openBrackets = (openBrackets - 1).coerceAtLeast(0)
+                            else -> Unit
+                        }
+                        if (openBrackets != 0 || index - start < MIN_CLAUSE_CHARS) continue
+                        clauseBreakEnd(text, index)?.let { splitEnd = it }
+                    }
+                    if (splitEnd <= start) break
+                    result.add(start until splitEnd)
+                    start = splitEnd
+                    while (start <= segment.last && text[start].isWhitespace()) start++
+                }
+                if (start <= segment.last) result.add(start..segment.last)
+            }
+            return result
+        }
+
+        /**
+         * Exclusive end of the clause starting before [index] when [index] is clause punctuation
+         * followed by whitespace, including any closing quote or bracket in between. `null` for a
+         * comma inside a token such as "1,000" or the colon of a URL.
+         */
+        private fun clauseBreakEnd(text: String, index: Int): Int? {
+            if (text[index] !in CLAUSE_BREAKS) return null
+            var end = index + 1
+            while (end < text.length && text[end] in SENTENCE_CLOSERS) end++
+            if (end < text.length && !text[end].isWhitespace()) return null
+            return end
         }
 
         /**
@@ -1689,6 +1932,29 @@ class SherpaTtsEngine @Inject constructor(
         }
 
         /**
+         * Model types whose native implementation accepts `GenerationConfig.phonemeCodepoints`.
+         * ZipVoice explicitly ignores it; Pocket and Supertonic have their own character frontends
+         * and no lexicon, so the text path is already correct for them. Exposed for tests.
+         */
+        internal fun supportsPhonemeInput(type: TtsModelType): Boolean = when (type) {
+            TtsModelType.VITS,
+            TtsModelType.MATCHA,
+            TtsModelType.KOKORO,
+            TtsModelType.KITTEN,
+            -> true
+            TtsModelType.ZIPVOICE,
+            TtsModelType.POCKET,
+            TtsModelType.SUPERTONIC,
+            -> false
+        }
+
+        /**
+         * The bundled letter-to-sound rules are English-only. Other languages must fail back to
+         * the lexicon/text path until a language-specific G2P is added. Exposed for tests.
+         */
+        internal fun hasPronunciationFallback(language: String): Boolean = ModelLexicons.primarySubtag(language) == "en"
+
+        /**
          * Estimates per-word sample boundaries using a character-weight heuristic. Exposed for tests.
          */
         internal fun estimateWordBoundaries(
@@ -1722,20 +1988,15 @@ class SherpaTtsEngine @Inject constructor(
             }
             val totalWeight = weights[text.length].coerceAtLeast(1.0f)
 
-            // 3. Find all non-whitespace tokens (words)
-            val regex = Regex("\\S+")
-            val matches = regex.findAll(text).toList()
-
-            if (matches.isEmpty()) {
-                // Fallback for single word or no whitespace
-                if (text.trim().isEmpty()) return emptyList()
-                boundaries.add(WordBoundary(0, text.length, speechStart, speechEnd))
-                return boundaries
-            }
+            // 3. Find the words. Match the aligner's notion of a token: punctuation-only runs such
+            // as the "(" and ")" the normalizer separates from a word get no interval, so they must
+            // not become a highlight of their own or merge into the adjacent word.
+            val matches = spokenTokens(text)
+            if (matches.isEmpty()) return emptyList()
 
             matches.forEach { match ->
-                val startChar = match.range.first
-                val endChar = match.range.last + 1
+                val startChar = match.first
+                val endChar = match.last + 1
 
                 // Weight-based heuristic: use the weight of characters before and within the word
                 val weightBefore = weights[startChar]

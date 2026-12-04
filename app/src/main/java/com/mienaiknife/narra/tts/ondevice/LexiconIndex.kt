@@ -51,6 +51,9 @@ internal class LexiconIndex private constructor(
         return contains(singleWordKeys, hash) || contains(phraseWordKeys, hash)
     }
 
+    /** Sorted distinct hashes of single-word entries, for a compact phone lookup over the same file. */
+    internal fun singleWordHashes(): LongArray = singleWordKeys
+
     private fun contains(keys: LongArray, key: String): Boolean {
         if (key.isEmpty() || keys.isEmpty()) return false
         return contains(keys, hashOf(key))
@@ -163,7 +166,7 @@ internal class LexiconIndex private constructor(
          * and lowercasing only maps `A`-`Z`, so those lines skip both [Normalizer] passes. The
          * result is the same key; only non-ASCII input takes the Unicode path.
          */
-        private fun normalizeKey(raw: String): String {
+        internal fun normalizeKey(raw: String): String {
             val trimmed = raw.trim()
             if (trimmed.all { it.code < ASCII_LIMIT }) {
                 return trimmed.lowercase(Locale.ROOT)
@@ -185,7 +188,7 @@ internal class LexiconIndex private constructor(
             return key.substring(start, end + 1)
         }
 
-        private fun hashOf(key: String): Long {
+        internal fun hashOf(key: String): Long {
             var hash = FNV_OFFSET_BASIS
             for (char in key) {
                 hash = hash xor char.code.toLong()
