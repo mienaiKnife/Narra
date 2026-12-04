@@ -36,6 +36,14 @@ class TtsModelCatalogTest {
     }
 
     @Test
+    fun `multi-accent Kokoro uses a language-only locale`() {
+        val kokoro = TtsModelCatalog.defaultModels.single { it.id == "kokoro-en-v0_19" }
+
+        // 7 American and 4 British voices: a region tag would mislabel half the speaker picker.
+        assertEquals("en", kokoro.voice.locale)
+    }
+
+    @Test
     fun `the display locale matches the lexicon language`() {
         TtsModelCatalog.defaultModels.forEach { model ->
             val locale = Locale.forLanguageTag(model.voice.locale)

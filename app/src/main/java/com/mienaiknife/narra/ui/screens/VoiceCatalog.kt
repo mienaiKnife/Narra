@@ -32,9 +32,10 @@ data class CuratedVoice(
  *
  * The order matches the speaker names Sherpa-ONNX logs at model init (`af, af_bella, af_nicole,
  * af_sarah, af_sky, am_adam, am_michael, bf_emma, bf_isabella, bm_george, bm_lewis`), where `af_`
- * and `am_` are American and `bf_`/`bm_` are British. [CuratedVoice] carries no accent field: the
- * model's `VoiceProfile.locale` describes the model as a whole, so per-voice accent is not exposed.
- * The list is sorted by [CuratedVoice.name] for the speaker picker.
+ * and `am_` are American and `bf_`/`bm_` are British. Because the model spans both accents, its
+ * `VoiceProfile.locale` is the language-only `en`, so the metadata line reads "English".
+ * [CuratedVoice] carries no accent field yet, so per-voice accent is not exposed. The list is sorted
+ * by [CuratedVoice.name] for the speaker picker.
  */
 private val kokoroVoices = listOf(
     // sid 0 is the model's unlabeled base American female voice; "Julia" is a presentation name.

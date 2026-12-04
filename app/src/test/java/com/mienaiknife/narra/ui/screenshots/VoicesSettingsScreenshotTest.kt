@@ -75,7 +75,7 @@ class VoicesSettingsScreenshotTest {
         voice = VoiceProfile(
             quality = VoiceQuality.HIGH,
             gender = VoiceGender.MIXED,
-            locale = "en-US",
+            locale = "en",
             speakerCount = 11,
         ),
     )

@@ -169,7 +169,9 @@ internal object TtsModelCatalog {
                 voice = VoiceProfile(
                     quality = VoiceQuality.HIGH,
                     gender = VoiceGender.MIXED,
-                    locale = "en-US",
+                    // 7 American and 4 British speakers: a language-only tag is honest for the
+                    // whole model, where `en-US` would mislabel the British voices.
+                    locale = "en",
                     speakerCount = 11,
                 ),
                 type = TtsModelType.KOKORO,
