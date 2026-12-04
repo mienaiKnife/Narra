@@ -88,7 +88,7 @@ import coil3.compose.AsyncImage
 import com.mienaiknife.narra.R
 import com.mienaiknife.narra.domain.models.Article
 import com.mienaiknife.narra.domain.models.ContentBlock
-import com.mienaiknife.narra.domain.models.isHighlightWordSeparator
+import com.mienaiknife.narra.domain.models.isHighlightSeparatorAt
 import com.mienaiknife.narra.ui.theme.LocalNarraSpacing
 import com.mienaiknife.narra.ui.utils.toAnnotatedString
 import com.mienaiknife.narra.ui.viewmodels.ReaderUiState
@@ -344,6 +344,8 @@ fun ReaderContentList(
 
             when (block) {
                 is ContentBlock.Image -> {
+                    // Alt text is announced but never drawn, so an image has no word to highlight.
+                    // Its block background is the only playback marker available while it is read.
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -379,6 +381,7 @@ fun ReaderContentList(
                         table = block,
                         baseStyle = baseStyle,
                         isCurrentParagraph = isCurrentParagraph,
+                        currentWordRange = activeWordRange,
                         modifier = paragraphSemantics,
                         onMeasureWordY = { y ->
                             currentWordYInItem = y + verticalPaddingPx
@@ -439,12 +442,16 @@ fun TableItem(
     table: ContentBlock.Table,
     baseStyle: TextStyle,
     isCurrentParagraph: Boolean,
+    currentWordRange: IntRange?,
     modifier: Modifier = Modifier,
     onMeasureWordY: (Float) -> Unit,
 ) {
     val scrollState = rememberScrollState()
     val columnCount = table.rows.maxOfOrNull { it.size } ?: 0
     val columnWidth = 140.dp
+    val highlightColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+    val fontSizePx = with(LocalDensity.current) { baseStyle.fontSize.toPx() }
+    val cellStartOffsets = remember(table) { table.cellStartOffsets() }
 
     Box(
         modifier = Modifier
@@ -465,10 +472,14 @@ fun TableItem(
                 }
                 .width(columnWidth * columnCount.toFloat()),
         ) {
-            table.rows.forEach { row ->
+            table.rows.forEachIndexed { rowIndex, row ->
                 Row(modifier = Modifier.fillMaxWidth()) {
                     for (column in 0 until columnCount) {
                         val cell = row.getOrNull(column)
+                        val cellStart = cellStartOffsets.getOrNull(rowIndex)?.getOrNull(column)
+                        val cellWordRange = cell?.let {
+                            tableWordRangeInCell(currentWordRange, cellStart, it.text.length)
+                        }
                         Box(
                             modifier = Modifier
                                 .weight(1f)
@@ -484,9 +495,12 @@ fun TableItem(
                         ) {
                             if (cell != null) {
                                 val cellText = remember(cell.text) { cell.text.toAnnotatedString() }
-                                Text(
+                                TableCellText(
                                     text = cellText,
                                     style = if (cell.isHeader) baseStyle.copy(fontWeight = FontWeight.Bold) else baseStyle,
+                                    wordRange = cellWordRange,
+                                    highlightColor = highlightColor,
+                                    fontSizePx = fontSizePx,
                                 )
                             }
                         }
@@ -496,6 +510,39 @@ fun TableItem(
             }
         }
     }
+}
+
+/** The part of a table-wide [wordRange] that falls inside a cell starting at [cellStart]. */
+private fun tableWordRangeInCell(wordRange: IntRange?, cellStart: Int?, cellLength: Int): IntRange? {
+    if (wordRange == null || cellStart == null || wordRange.isEmpty() || cellLength <= 0) return null
+    val cellEnd = cellStart + cellLength
+    if (wordRange.first >= cellEnd || wordRange.last < cellStart) return null
+    val first = maxOf(wordRange.first, cellStart) - cellStart
+    val last = minOf(wordRange.last, cellEnd - 1) - cellStart
+    return first..last
+}
+
+@Composable
+private fun TableCellText(
+    text: AnnotatedString,
+    style: TextStyle,
+    wordRange: IntRange?,
+    highlightColor: Color,
+    fontSizePx: Float,
+) {
+    var layoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+    Text(
+        text = text,
+        style = style,
+        onTextLayout = { layoutResult = it },
+        modifier = Modifier.wordHighlight(
+            isCurrentParagraph = true,
+            currentWordRange = wordRange,
+            layoutResult = layoutResult,
+            highlightColor = highlightColor,
+            fontSizePx = fontSizePx,
+        ),
+    )
 }
 
 @Composable
@@ -667,17 +714,17 @@ private fun HighlightableParagraphText(
 /**
  * The whole word that contains [offset], or null when the offset is not inside one.
  *
- * Uses [isHighlightWordSeparator], the same notion of a separator the highlighter and the seek
+ * Uses [isHighlightSeparatorAt], the same notion of a separator the highlighter and the seek
  * snapping use, so a tap selects exactly the word the highlight draws. Taps that land on a
  * separator or past the text seek nothing, matching the previous per-word annotation lookup.
  */
 private fun String.wordRangeAt(offset: Int): IntRange? {
     if (offset !in indices) return null
-    if (this[offset].isHighlightWordSeparator()) return null
+    if (isHighlightSeparatorAt(offset)) return null
     var start = offset
-    while (start > 0 && !this[start - 1].isHighlightWordSeparator()) start--
+    while (start > 0 && !isHighlightSeparatorAt(start - 1)) start--
     var end = offset + 1
-    while (end < length && !this[end].isHighlightWordSeparator()) end++
+    while (end < length && !isHighlightSeparatorAt(end)) end++
     return start until end
 }
 

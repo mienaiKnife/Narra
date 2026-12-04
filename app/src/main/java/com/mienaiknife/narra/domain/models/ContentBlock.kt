@@ -57,6 +57,30 @@ sealed class ContentBlock {
             },
         )
 
+        /**
+         * Character offsets into [text] at which each cell's text starts, in the same row-major
+         * order as [rows].
+         *
+         * [text] flattens the cells by appending a space after each cell and a newline after each
+         * row, so this walks the table the same way. The reader uses the offsets to map the spoken
+         * word range back onto the cell that contains it.
+         */
+        fun cellStartOffsets(): List<List<Int>> {
+            val offsets = mutableListOf<List<Int>>()
+            var offset = 0
+            for (row in rows) {
+                val rowOffsets = mutableListOf<Int>()
+                for (cell in row) {
+                    rowOffsets += offset
+                    offset += cell.text.length + 1
+                }
+                offsets += rowOffsets
+                // The newline that ends every row, including a row with no cells.
+                offset += 1
+            }
+            return offsets
+        }
+
         data class Cell(
             val text: RichText,
             val isHeader: Boolean = false,
