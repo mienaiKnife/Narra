@@ -22,6 +22,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.mienaiknife.narra.domain.TtsEngine
 import com.mienaiknife.narra.domain.TtsState
 import com.mienaiknife.narra.domain.models.Article
+import com.mienaiknife.narra.domain.models.RichText
+import com.mienaiknife.narra.domain.models.RichTextSpan
 import com.mienaiknife.narra.domain.models.SpeakableText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -104,12 +106,103 @@ class TtsPlayerTest {
     }
 
     @Test
+    fun `playback reports buffering until the engine starts speaking`() {
+        player.speak(article(), paragraphs(3), playWhenReady = true)
+        player.triggerStateInvalidation()
+        assertEquals(Player.STATE_BUFFERING, player.playbackState)
+
+        emitAndSettle(TtsState.Speaking("0"))
+
+        assertEquals(Player.STATE_READY, player.playbackState)
+    }
+
+    @Test
+    fun `starting playback highlights a word while the engine starts`() {
+        player.speak(article(), paragraphs(2), playWhenReady = true)
+
+        assertEquals(0, player.getParagraphIndex())
+        assertEquals(0..2, player.getWordRange())
+    }
+
+    @Test
+    fun `a paragraph change highlights its first word before the engine speaks`() {
+        player.speak(article(), paragraphs(2), playWhenReady = true)
+        emitAndSettle(TtsState.Speaking("0"))
+
+        emitAndSettle(TtsState.Buffering("1"))
+
+        assertEquals(1, player.getParagraphIndex())
+        assertEquals(0..2, player.getWordRange())
+    }
+
+    @Test
+    fun `a speaking state without offsets keeps a word highlighted`() {
+        player.speak(article(), paragraphs(2), playWhenReady = true)
+
+        emitAndSettle(TtsState.Speaking("0"))
+
+        assertEquals(0..2, player.getWordRange())
+    }
+
+    @Test
+    fun `finishing a paragraph keeps its last word highlighted`() {
+        player.speak(article(), paragraphs(2), playWhenReady = true)
+        emitAndSettle(TtsState.Speaking("0", start = 4, end = 7))
+
+        emitAndSettle(TtsState.Finished("0"))
+
+        assertEquals(4..6, player.getWordRange())
+    }
+
+    @Test
+    fun `seeking to a word reports buffering again until the engine speaks`() {
+        player.speak(article(), paragraphs(3), playWhenReady = false)
+        player.triggerStateInvalidation()
+        assertEquals(Player.STATE_READY, player.playbackState)
+
+        player.seekToWord(paragraphIndex = 1, wordRange = 0..0)
+        player.triggerStateInvalidation()
+        assertEquals(Player.STATE_BUFFERING, player.playbackState)
+
+        emitAndSettle(TtsState.Speaking("1"))
+
+        assertEquals(Player.STATE_READY, player.playbackState)
+    }
+
+    @Test
+    fun `pausing while waiting for the engine clears buffering`() {
+        player.speak(article(), paragraphs(3), playWhenReady = true)
+        player.triggerStateInvalidation()
+        assertEquals(Player.STATE_BUFFERING, player.playbackState)
+
+        player.pause()
+        player.triggerStateInvalidation()
+
+        assertEquals(Player.STATE_READY, player.playbackState)
+    }
+
+    @Test
     fun `the final paragraph finishing ends the article`() {
         player.speak(article(), paragraphs(5), playWhenReady = true)
 
         emitAndSettle(TtsState.Finished("4"))
 
         assertEquals(Player.STATE_ENDED, player.playbackState)
+    }
+
+    @Test
+    fun `word highlighting inside a shortened URL covers the whole URL`() {
+        val url = "https://example.com/very/long/path"
+        val original = "Read $url now"
+        val urlStart = original.indexOf(url)
+        val richText = RichText(original, listOf(RichTextSpan(start = urlStart, end = urlStart + url.length, link = url)))
+        val speakable = richText.toSpeakableText(" link to %s ")
+        player.speak(article(), listOf(speakable), playWhenReady = false)
+
+        val wordStart = speakable.text.indexOf("example.com")
+        emitAndSettle(TtsState.Speaking("0", start = wordStart, end = wordStart + "example.com".length))
+
+        assertEquals(urlStart until urlStart + url.length, player.getWordRange())
     }
 
     @Test

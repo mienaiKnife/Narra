@@ -117,6 +117,7 @@ fun QueueScreen(
                 isRefreshing = state.isRefreshing,
                 currentArticle = state.currentArticle,
                 isPlaying = state.isPlaying,
+                isBuffering = state.isBuffering,
                 playbackSpeed = state.playbackSpeed,
                 sortOption = state.sortOption,
                 keepSorted = state.keepSorted,
@@ -154,6 +155,7 @@ fun QueueScreenContent(
     isRefreshing: Boolean = false,
     currentArticle: Article? = null,
     isPlaying: Boolean = false,
+    isBuffering: Boolean = false,
     playbackSpeed: Float = 1.0f,
     sortOption: SortOption = SortOption.DATE_DESC,
     keepSorted: Boolean = false,
@@ -346,6 +348,7 @@ fun QueueScreenContent(
                             QueueItem(
                                 article = article,
                                 isPlaying = isPlaying && currentArticle?.id == article.id,
+                                isBuffering = isBuffering && currentArticle?.id == article.id,
                                 isDownloading = downloadingArticleIds.contains(article.id),
                                 playbackSpeed = playbackSpeed,
                                 modifier = Modifier

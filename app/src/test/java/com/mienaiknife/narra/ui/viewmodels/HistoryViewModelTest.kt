@@ -53,6 +53,7 @@ class HistoryViewModelTest {
         whenever(repository.getHistoryArticles()).thenReturn(flowOf(emptyList()))
         whenever(playbackManager.currentArticle).thenReturn(MutableStateFlow<com.mienaiknife.narra.domain.models.Article?>(null))
         whenever(playbackManager.isPlaying).thenReturn(MutableStateFlow(false))
+        whenever(playbackManager.isBuffering).thenReturn(MutableStateFlow(false))
         whenever(playbackManager.playbackSpeed).thenReturn(MutableStateFlow(1f))
         viewModel = HistoryViewModel(repository, feedRepository, playbackManager)
     }

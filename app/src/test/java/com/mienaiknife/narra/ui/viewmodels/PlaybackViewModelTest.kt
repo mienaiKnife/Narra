@@ -46,6 +46,7 @@ class PlaybackViewModelTest {
 
         whenever(playbackManager.currentArticle).thenReturn(MutableStateFlow(null))
         whenever(playbackManager.isPlaying).thenReturn(MutableStateFlow(false))
+        whenever(playbackManager.isBuffering).thenReturn(MutableStateFlow(false))
         whenever(playbackManager.currentPosition).thenReturn(MutableStateFlow(0L))
         whenever(playbackManager.duration).thenReturn(MutableStateFlow(0L))
 

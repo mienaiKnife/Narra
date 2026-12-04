@@ -42,7 +42,7 @@ import com.mienaiknife.narra.domain.TtsEngine
 import com.mienaiknife.narra.domain.TtsState
 import com.mienaiknife.narra.domain.models.Article
 import com.mienaiknife.narra.domain.models.SpeakableText
-import com.mienaiknife.narra.domain.models.isHighlightWordSeparator
+import com.mienaiknife.narra.domain.models.isHighlightSeparatorAt
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -172,6 +172,19 @@ class TtsPlayer @Inject constructor(
     private var baseWordOffset = 0
     private var isEngineSpeaking = false
     private var isPreparing = false
+
+    /**
+     * Whether a paragraph has been handed to the engine but has not started producing audio yet.
+     *
+     * Sherpa-ONNX can take a noticeable amount of time to synthesize the first sentence, and even
+     * Android TTS may queue the request while it initializes. Without this flag the player reports
+     * [STATE_READY] as soon as [speakInternal] hands the text over, so `isPlaying` becomes true and
+     * the play/pause control shows the pause icon while the user hears silence. [getState] reports
+     * [STATE_BUFFERING] until [TtsState.Speaking] (or an error/end) proves audio actually started.
+     * It only covers the start of a playback session, not the normal look-ahead gaps between
+     * paragraphs, so the UI does not flicker on every paragraph boundary.
+     */
+    private var isAwaitingEngineStart = false
     private var _pauseForInterruptions = true
     private var _pauseOnDisconnect = true
     private var isDucking = false
@@ -257,7 +270,10 @@ class TtsPlayer @Inject constructor(
                         if (index != currentParagraphIndex) {
                             currentParagraphIndex = index
                             resumeWordOffset = 0
-                            currentWordRange = null
+                            // The paragraph tint moves before this paragraph's first word is
+                            // reported. Highlight that word now so the reader never shows only
+                            // the paragraph while on-screen text is waiting to be read.
+                            currentWordRange = wordRangeAt(index, 0)
                         }
                         queueParagraphsAhead(index)
                     }
@@ -266,6 +282,8 @@ class TtsPlayer @Inject constructor(
                 is TtsState.Speaking -> {
                     _playbackState = STATE_READY
                     isEngineSpeaking = true
+                    // Audio is actually flowing now, so the loading indicator can go away.
+                    isAwaitingEngineStart = false
                     val index = state.utteranceId.toIntOrNull()
                     if (index != null) {
                         if (index != currentParagraphIndex) {
@@ -278,6 +296,9 @@ class TtsPlayer @Inject constructor(
                         val ttsEnd = baseWordOffset + state.end
 
                         if (index == currentParagraphIndex && ttsStart < resumeWordOffset && state.frame > 5000) {
+                            // Still report that buffering ended even though this stale position is
+                            // not allowed to move the word highlight backwards.
+                            throttleInvalidateState()
                             return@onEach
                         }
 
@@ -288,12 +309,14 @@ class TtsPlayer @Inject constructor(
                             // Some engines report sub-word ranges (e.g. hyphenated compounds);
                             // expand to the whole word so the entire word is highlighted.
                             val wordRange = speakable.expandToWordRange(ttsStart, ttsEnd)
-                            if (wordRange.isEmpty()) {
-                                speakable.mapTtsToOriginal(ttsStart) until speakable.mapTtsToOriginal(ttsEnd)
+                            val mapped = if (wordRange.isEmpty()) {
+                                speakable.mapTtsRangeToOriginal(ttsStart, ttsEnd)
                             } else {
-                                speakable.mapTtsToOriginal(wordRange.first) until
-                                    speakable.mapTtsToOriginal(wordRange.last + 1)
+                                speakable.mapTtsRangeToOriginal(wordRange.first, wordRange.last + 1)
                             }
+                            // A state without a usable span (some engines report start == end)
+                            // must not drop the highlight: fall back to the word at this position.
+                            mapped.takeUnless { it.isEmpty() } ?: wordRangeAt(index, ttsStart)
                         }
                         resumeWordOffset = ttsStart
                         queueParagraphsAhead(index)
@@ -302,7 +325,9 @@ class TtsPlayer @Inject constructor(
                 }
                 is TtsState.Finished -> {
                     isEngineSpeaking = false
-                    currentWordRange = null
+                    isAwaitingEngineStart = false
+                    // Keep the last word highlighted while the next paragraph is prepared. Clearing
+                    // it here would leave only the paragraph tint between utterances.
                     val index = state.utteranceId.toIntOrNull()
                     if (_playWhenReady && _playbackState == STATE_READY && !isPreparing) {
                         // The look-ahead window means the queue is never pre-filled with the whole
@@ -322,6 +347,7 @@ class TtsPlayer @Inject constructor(
                 is TtsState.Error -> {
                     Log.e("TtsPlayer", "Engine error: ${state.message}")
                     isEngineSpeaking = false
+                    isAwaitingEngineStart = false
                     if (_playWhenReady && _playbackState == STATE_READY && !isPreparing) {
                         val nextIndex = currentParagraphIndex + 1
                         if (nextIndex < paragraphs.size) {
@@ -339,6 +365,13 @@ class TtsPlayer @Inject constructor(
                         pauseInternal()
                         _playbackState = STATE_IDLE
                     }
+                    throttleInvalidateState()
+                }
+                is TtsState.Idle -> {
+                    // The engine was released (for example the app is shutting down). There is no
+                    // pending audio left to wait for, so do not leave the player stuck buffering.
+                    isEngineSpeaking = false
+                    isAwaitingEngineStart = false
                     throttleInvalidateState()
                 }
                 else -> {
@@ -369,7 +402,7 @@ class TtsPlayer @Inject constructor(
             STATE_IDLE
         } else if (playlist.isEmpty()) {
             if (isPreparing) STATE_BUFFERING else STATE_IDLE
-        } else if (isPreparing) {
+        } else if (isPreparing || (isAwaitingEngineStart && _playWhenReady)) {
             STATE_BUFFERING
         } else {
             _playbackState
@@ -577,10 +610,10 @@ class TtsPlayer @Inject constructor(
         if (text.isNotEmpty()) {
             val start = location.charOffset.coerceIn(0, text.length - 1)
             var end = start
-            while (end < text.length && !text[end].isHighlightWordSeparator()) {
+            while (end < text.length && !text.isHighlightSeparatorAt(end)) {
                 end++
             }
-            currentWordRange = speakable.mapTtsToOriginal(start) until speakable.mapTtsToOriginal(end)
+            currentWordRange = speakable.mapTtsRangeToOriginal(start, end)
         } else {
             currentWordRange = null
         }
@@ -607,6 +640,7 @@ class TtsPlayer @Inject constructor(
     }
 
     private fun pauseInternal() {
+        isAwaitingEngineStart = false
         ttsEngine.stop()
         isEngineSpeaking = false
         noisyAudioReceiver.unregister()
@@ -624,6 +658,11 @@ class TtsPlayer @Inject constructor(
         parsedParagraphs: List<SpeakableText>,
         playWhenReady: Boolean = false,
     ) {
+        // Initialize SimpleBasePlayer's cached state while it is still idle. It initializes lazily
+        // on the first state access, and the first access otherwise happens after `isPreparing`
+        // flips below, which hides the IDLE -> BUFFERING change from PlaybackManager and leaves
+        // the UI without its loading indicator on the first play.
+        triggerStateInvalidation()
         isPreparing = true
         _playerError = null
         invalidateState()
@@ -645,6 +684,7 @@ class TtsPlayer @Inject constructor(
         Log.d("TtsPlayer", "speak() called: title=${article.title}, paragraphs=${parsedParagraphs.size}, playWhenReady=$playWhenReady")
         ttsEngine.stop()
         isEngineSpeaking = false
+        isAwaitingEngineStart = false
         paragraphs = parsedParagraphs
         timeline = PlaybackTimeline(parsedParagraphs.map { it.text })
         paragraphLookAhead = lookAheadFor(parsedParagraphs)
@@ -689,21 +729,12 @@ class TtsPlayer @Inject constructor(
         val originalOffset = article.currentWordOffset.coerceAtLeast(0)
         val savedOffset = paragraphs.getOrNull(currentParagraphIndex)?.mapOriginalToTts(originalOffset) ?: originalOffset
         if (currentParagraphIndex in paragraphs.indices) {
-            val speakable = paragraphs[currentParagraphIndex]
-            val text = speakable.text
+            val text = paragraphs[currentParagraphIndex].text
             // A persisted offset can land inside a word; snap it so the reported position and the
             // resume point agree with a whole word.
             val ttsStart = if (text.isEmpty()) 0 else snapToWordStart(text, savedOffset)
             resumeWordOffset = ttsStart
-            if (text.isNotEmpty()) {
-                var ttsEnd = ttsStart
-                while (ttsEnd < text.length && !text[ttsEnd].isHighlightWordSeparator()) {
-                    ttsEnd++
-                }
-                currentWordRange = speakable.mapTtsToOriginal(ttsStart) until speakable.mapTtsToOriginal(ttsEnd)
-            } else {
-                currentWordRange = null
-            }
+            currentWordRange = wordRangeAt(currentParagraphIndex, ttsStart)
         } else {
             resumeWordOffset = savedOffset
             currentWordRange = null
@@ -792,11 +823,29 @@ class TtsPlayer @Inject constructor(
         baseWordOffset = start
         currentParagraphIndex = startIndex
         resumeWordOffset = start
-        currentWordRange = null
+        // Highlight the word that is about to be spoken while the engine starts, instead of showing
+        // only the paragraph tint until the first Speaking state arrives.
+        currentWordRange = wordRangeAt(startIndex, start)
         val text = if (start > 0) speakable.text.substring(start) else speakable.text
+        isAwaitingEngineStart = true
         ttsEngine.speak(text, startIndex.toString())
         paragraphLookAhead.onSpeak(startIndex)
         queueParagraphsAhead(startIndex)
+    }
+
+    /**
+     * The original-text range of the whole word at [ttsOffset] in paragraph [paragraphIndex], or
+     * null when the paragraph has no text. Used to keep a word highlight visible while the engine
+     * has not reported its own word position yet.
+     */
+    private fun wordRangeAt(paragraphIndex: Int, ttsOffset: Int): IntRange? {
+        val speakable = paragraphs.getOrNull(paragraphIndex) ?: return null
+        val text = speakable.text
+        if (text.isEmpty()) return null
+        val start = snapToWordStart(text, ttsOffset)
+        var end = start
+        while (end < text.length && !text.isHighlightSeparatorAt(end)) end++
+        return speakable.mapTtsRangeToOriginal(start, end)
     }
 
     /** Enqueues the paragraphs that are missing from the look-ahead window anchored at [anchor]. */
@@ -821,6 +870,7 @@ class TtsPlayer @Inject constructor(
     fun seekToWord(paragraphIndex: Int, wordRange: IntRange, playWhenReady: Boolean = true) {
         if (paragraphIndex in paragraphs.indices) {
             ttsEngine.stop()
+            isAwaitingEngineStart = false
             currentParagraphIndex = paragraphIndex
             currentWordRange = wordRange
             resumeWordOffset = paragraphs[paragraphIndex].mapOriginalToTts(wordRange.first)
@@ -908,8 +958,8 @@ internal const val MIN_PARAGRAPH_ESTIMATE_MS = 400L
 internal fun estimateWordCount(text: String): Int {
     var count = 0
     var inWord = false
-    for (char in text) {
-        val separator = char.isHighlightWordSeparator()
+    for (index in text.indices) {
+        val separator = text.isHighlightSeparatorAt(index)
         if (!separator && !inWord) count++
         inWord = !separator
     }
@@ -924,7 +974,7 @@ internal fun estimateParagraphDurationMs(text: String): Long = (estimateWordCoun
  *
  * Seeking must never hand a half word to the engine: from the middle of "reading" the remainder
  * "eading" is what gets synthesized (and the user hears a truncated word). Uses
- * [isHighlightWordSeparator] so the boundary matches the highlighter's notion of a word. An offset
+ * [isHighlightSeparatorAt] so the boundary matches the highlighter's notion of a word. An offset
  * that already sits on a separator moves forward to the next word; trailing separators fall back to
  * the last word so the result always indexes a real character of a non-empty string.
  */
@@ -932,13 +982,13 @@ internal fun snapToWordStart(text: String, charOffset: Int): Int {
     if (text.isEmpty()) return 0
     var index = charOffset.coerceIn(0, text.length)
     if (index == text.length) index = text.length - 1
-    if (text[index].isHighlightWordSeparator()) {
-        while (index < text.length && text[index].isHighlightWordSeparator()) index++
+    if (text.isHighlightSeparatorAt(index)) {
+        while (index < text.length && text.isHighlightSeparatorAt(index)) index++
         if (index == text.length) {
             index = charOffset.coerceIn(0, text.length - 1)
         }
     }
-    while (index > 0 && !text[index - 1].isHighlightWordSeparator()) index--
+    while (index > 0 && !text.isHighlightSeparatorAt(index - 1)) index--
     return index
 }
 

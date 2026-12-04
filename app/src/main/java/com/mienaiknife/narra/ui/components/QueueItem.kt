@@ -65,6 +65,7 @@ fun QueueItem(
     article: Article,
     isPlaying: Boolean,
     modifier: Modifier = Modifier,
+    isBuffering: Boolean = false,
     isDownloading: Boolean = false,
     playbackSpeed: Float = 1.0f,
     showRemainingTime: Boolean = true,
@@ -82,6 +83,7 @@ fun QueueItem(
         QueueItemRow(
             article = article,
             isPlaying = isPlaying,
+            isBuffering = isBuffering,
             isDownloading = isDownloading,
             playbackSpeed = playbackSpeed,
             showRemainingTime = showRemainingTime,
@@ -175,6 +177,7 @@ private fun QueueItemRow(
     article: Article,
     isPlaying: Boolean,
     modifier: Modifier = Modifier,
+    isBuffering: Boolean = false,
     isDownloading: Boolean = false,
     playbackSpeed: Float = 1.0f,
     showRemainingTime: Boolean = true,
@@ -184,6 +187,7 @@ private fun QueueItemRow(
 ) {
     val playPauseDescription = when {
         !article.isInQueue -> stringResource(R.string.action_add_to_queue_desc, article.title)
+        isBuffering -> stringResource(R.string.reader_buffering_desc)
         isPlaying -> stringResource(R.string.action_pause_desc, article.title)
         else -> stringResource(R.string.action_play_desc, article.title)
     }
@@ -389,7 +393,7 @@ private fun QueueItemRow(
                     ),
                 contentAlignment = Alignment.Center,
             ) {
-                if (isDownloading) {
+                if (isDownloading || isBuffering) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(28.dp),
                         strokeWidth = 2.dp,

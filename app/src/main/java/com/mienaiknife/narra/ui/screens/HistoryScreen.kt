@@ -86,6 +86,7 @@ fun HistoryScreen(
         isRefreshing = uiState.isRefreshing,
         isLoading = uiState.isLoading,
         isPlaying = uiState.isPlaying,
+        isBuffering = uiState.isBuffering,
         playbackSpeed = uiState.playbackSpeed,
         currentArticleId = uiState.currentArticle?.id,
         downloadingArticleIds = uiState.downloadingArticleIds,
@@ -104,6 +105,7 @@ fun HistoryScreenContent(
     isRefreshing: Boolean = false,
     isLoading: Boolean = false,
     isPlaying: Boolean = false,
+    isBuffering: Boolean = false,
     playbackSpeed: Float = 1.0f,
     currentArticleId: String? = null,
     downloadingArticleIds: Set<String> = emptySet(),
@@ -193,6 +195,7 @@ fun HistoryScreenContent(
                             QueueItem(
                                 article = article,
                                 isPlaying = isPlaying && currentArticleId == article.id,
+                                isBuffering = isBuffering && currentArticleId == article.id,
                                 isDownloading = downloadingArticleIds.contains(article.id),
                                 playbackSpeed = playbackSpeed,
                                 modifier = Modifier.animateItem(),

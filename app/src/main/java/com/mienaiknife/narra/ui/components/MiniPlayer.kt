@@ -101,6 +101,7 @@ fun MiniPlayerContent(
     } else {
         stringResource(R.string.reader_paused_prefix, article.title)
     }
+    val bufferingDesc = stringResource(R.string.reader_buffering_desc)
     val spacing = LocalNarraSpacing.current
 
     Surface(
@@ -176,7 +177,17 @@ fun MiniPlayerContent(
                 // the thumbnail while matching the row's right gutter.
                 IconButton(
                     onClick = onTogglePlayPause,
-                    modifier = Modifier.padding(spacing.inlineGap),
+                    modifier = Modifier
+                        .padding(spacing.inlineGap)
+                        .then(
+                            if (isBuffering) {
+                                Modifier.semantics {
+                                    contentDescription = bufferingDesc
+                                }
+                            } else {
+                                Modifier
+                            },
+                        ),
                 ) {
                     if (isBuffering) {
                         CircularProgressIndicator(

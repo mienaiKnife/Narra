@@ -92,6 +92,17 @@ class PlaybackManager @Inject constructor(
     private var transitionJob: kotlinx.coroutines.Job? = null
     private var progressJob: kotlinx.coroutines.Job? = null
 
+    /**
+     * True while a finished article is being replaced by the next one in the queue.
+     *
+     * Finishing an article removes it from the queue, and [syncQueueToPlayer] normally treats a
+     * current article that is no longer queued as one the user removed, clearing it. During an
+     * automatic advance that clearing is premature: the reader observes a null article and closes
+     * before the next one is ready. Keeping the old article current until [setCurrentArticle] swaps
+     * it also keeps the mini-player and the media session metadata stable across the transition.
+     */
+    private var isAdvancingToNextArticle = false
+
     init {
         ttsPlayer.onSkipNext = { skipNext() }
         ttsPlayer.onSkipPrevious = { skipPrevious() }
@@ -144,6 +155,17 @@ class PlaybackManager @Inject constructor(
         }
 
         ttsPlayer.addListener(object : Player.Listener {
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                // TtsPlayer is a process-wide singleton and some ways to start it do not go through
+                // togglePlayPause()/setCurrentArticle(): tapping a word in the reader calls
+                // seekToWord(), which starts speaking on its own. Without PlaybackService there is
+                // no MediaSession, and the system then sends Bluetooth buttons to the manifest
+                // MediaButtonReceiver instead; on API 26+ that receiver drops every key except
+                // PLAY, so the headset's play/pause appears dead while Narra is audibly playing.
+                // Starting the service here keeps the session alive for every resume path.
+                if (playWhenReady) startPlaybackService()
+            }
+
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 _isPlaying.value = isPlaying
                 updateProgress()
@@ -177,6 +199,16 @@ class PlaybackManager @Inject constructor(
             override fun onPlaybackStateChanged(playbackState: Int) {
                 _duration.value = ttsPlayer.duration
                 _isBuffering.value = playbackState == Player.STATE_BUFFERING
+
+                val finishedArticle = _currentArticle.value
+                if (playbackState == Player.STATE_ENDED) {
+                    // updateProgress() below marks the article finished, which removes it from the
+                    // queue. Hold the current article until the auto-play decision and the next
+                    // article's load are done, otherwise the queue observer clears it and the
+                    // reader closes even though another article is about to start.
+                    isAdvancingToNextArticle = true
+                }
+
                 updateProgress()
 
                 if (playbackState == Player.STATE_ENDED) {
@@ -184,8 +216,17 @@ class PlaybackManager @Inject constructor(
                         if (settingsManager.autoPlayNext.first()) {
                             playNextArticle(isAutomatic = true)
                         } else {
-                            _isPlaying.value = false
-                            ttsPlayer.releasePlaybackResources()
+                            try {
+                                _isPlaying.value = false
+                                ttsPlayer.releasePlaybackResources()
+                                // Nothing follows, and auto-play is off: let the reader leave the
+                                // finished article unless the user already picked another one.
+                                if (_currentArticle.value?.id == finishedArticle?.id) {
+                                    _currentArticle.value = null
+                                }
+                            } finally {
+                                isAdvancingToNextArticle = false
+                            }
                         }
                     }
                 }
@@ -288,9 +329,10 @@ class PlaybackManager @Inject constructor(
             ttsPlayer.triggerStateInvalidation()
         }
 
-        // If current article is no longer in queue, clear it (unless currently playing)
+        // If current article is no longer in queue, clear it (unless currently playing or a
+        // transition is about to swap in the next article).
         val current = _currentArticle.value
-        if (current != null && !queueArticles.any { it.id == current.id } && !ttsPlayer.isPlaying) {
+        if (!isAdvancingToNextArticle && current != null && !queueArticles.any { it.id == current.id } && !ttsPlayer.isPlaying) {
             _currentArticle.value = null
         }
     }
@@ -432,32 +474,42 @@ class PlaybackManager @Inject constructor(
     }
 
     private fun playNextArticle(isAutomatic: Boolean = false) {
-        val finishedArticle = _currentArticle.value ?: return
+        val finishedArticle = _currentArticle.value ?: run {
+            isAdvancingToNextArticle = false
+            return
+        }
+        // Marking the finished article removes it from the queue; keep it current until the next
+        // one is swapped in so the reader and mini-player do not clear in between.
+        isAdvancingToNextArticle = true
         scope.launch {
-            // Find the next article in the queue
-            val queue = repository.getQueueArticles().first()
-            val currentIndex = queue.indexOfFirst { it.id == finishedArticle.id }
+            try {
+                // Find the next article in the queue
+                val queue = repository.getQueueArticles().first()
+                val currentIndex = queue.indexOfFirst { it.id == finishedArticle.id }
 
-            val nextArticle = if (currentIndex != -1 && currentIndex < queue.size - 1) {
-                queue[currentIndex + 1]
-            } else {
-                // If it's already removed or was the last one, try to find the next one by queue order
-                queue.firstOrNull { it.queueOrder > finishedArticle.queueOrder }
-            }
+                val nextArticle = if (currentIndex != -1 && currentIndex < queue.size - 1) {
+                    queue[currentIndex + 1]
+                } else {
+                    // If it's already removed or was the last one, try to find the next one by queue order
+                    queue.firstOrNull { it.queueOrder > finishedArticle.queueOrder }
+                }
 
-            if (nextArticle != null) {
-                withContext(kotlinx.coroutines.NonCancellable) {
-                    repository.markAsFinished(finishedArticle.id)
+                if (nextArticle != null) {
+                    withContext(kotlinx.coroutines.NonCancellable) {
+                        repository.markAsFinished(finishedArticle.id)
+                    }
+                    setCurrentArticle(nextArticle, isAutomatic = isAutomatic)
+                } else {
+                    withContext(kotlinx.coroutines.NonCancellable) {
+                        repository.markAsFinished(finishedArticle.id)
+                    }
+                    _currentArticle.value = null
+                    _isPlaying.value = false
+                    // Queue finished, stop player and release locks
+                    ttsPlayer.stop()
                 }
-                setCurrentArticle(nextArticle, isAutomatic = isAutomatic)
-            } else {
-                withContext(kotlinx.coroutines.NonCancellable) {
-                    repository.markAsFinished(finishedArticle.id)
-                }
-                _currentArticle.value = null
-                _isPlaying.value = false
-                // Queue finished, stop player and release locks
-                ttsPlayer.stop()
+            } finally {
+                isAdvancingToNextArticle = false
             }
         }
     }

@@ -56,6 +56,13 @@ class QueueViewModel @Inject constructor(
     private val _keepSorted = MutableStateFlow(false)
     private val _downloadingArticleIds = MutableStateFlow<Set<String>>(emptySet())
 
+    private data class PlaybackState(
+        val currentArticle: Article?,
+        val isPlaying: Boolean,
+        val isBuffering: Boolean,
+        val playbackSpeed: Float,
+    )
+
     val uiState: StateFlow<QueueUiState> = combine(
         repository.getQueueArticles(),
         combine(_isRefreshing, _sortOption, _keepSorted) { refreshing, sort, keep ->
@@ -65,13 +72,12 @@ class QueueViewModel @Inject constructor(
         combine(
             playbackManager.currentArticle,
             playbackManager.isPlaying,
+            playbackManager.isBuffering,
             playbackManager.playbackSpeed,
-        ) { current, playing, speed ->
-            Triple(current, playing, speed)
-        },
+            ::PlaybackState,
+        ),
     ) { articles, settings, downloadingIds, playback ->
         val (isRefreshing, sort, keep) = settings
-        val (currentArticle, isPlaying, speed) = playback
 
         val sortedArticles = if (keep) {
             articles.sortedWithOption(sort)
@@ -81,7 +87,7 @@ class QueueViewModel @Inject constructor(
 
         val totalRemainingTimeMs = sortedArticles.sumOf { article ->
             val nominalDuration = article.duration ?: 0L
-            val adjustedDuration = (nominalDuration / speed).toLong()
+            val adjustedDuration = (nominalDuration / playback.playbackSpeed).toLong()
             val progress = article.progress ?: 0f
             (adjustedDuration * (1f - progress)).toLong()
         }
@@ -91,9 +97,10 @@ class QueueViewModel @Inject constructor(
             isRefreshing = isRefreshing,
             sortOption = sort,
             keepSorted = keep,
-            currentArticle = currentArticle,
-            isPlaying = isPlaying,
-            playbackSpeed = speed,
+            currentArticle = playback.currentArticle,
+            isPlaying = playback.isPlaying,
+            isBuffering = playback.isBuffering,
+            playbackSpeed = playback.playbackSpeed,
             downloadingArticleIds = downloadingIds,
             totalRemainingTimeMs = totalRemainingTimeMs,
         )

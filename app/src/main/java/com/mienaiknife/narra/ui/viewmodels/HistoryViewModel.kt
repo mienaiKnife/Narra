@@ -51,6 +51,13 @@ class HistoryViewModel @Inject constructor(
     private val _isRefreshing = MutableStateFlow(false)
     private val _downloadingArticleIds = MutableStateFlow<Set<String>>(emptySet())
 
+    private data class PlaybackState(
+        val currentArticle: Article?,
+        val isPlaying: Boolean,
+        val isBuffering: Boolean,
+        val playbackSpeed: Float,
+    )
+
     val uiState: StateFlow<HistoryUiState> = combine(
         combine(
             repository.getHistoryArticles(),
@@ -62,21 +69,21 @@ class HistoryViewModel @Inject constructor(
         combine(
             playbackManager.currentArticle,
             playbackManager.isPlaying,
+            playbackManager.isBuffering,
             playbackManager.playbackSpeed,
-        ) { currentArticle, isPlaying, playbackSpeed ->
-            Triple(currentArticle, isPlaying, playbackSpeed)
-        },
+            ::PlaybackState,
+        ),
     ) { listData, playback ->
         val (articles, isRefreshing, downloadingIds) = listData
-        val (currentArticle, isPlaying, playbackSpeed) = playback
 
         HistoryUiState(
             articles = articles,
             isLoading = false,
             isRefreshing = isRefreshing,
-            currentArticle = currentArticle,
-            isPlaying = isPlaying,
-            playbackSpeed = playbackSpeed,
+            currentArticle = playback.currentArticle,
+            isPlaying = playback.isPlaying,
+            isBuffering = playback.isBuffering,
+            playbackSpeed = playback.playbackSpeed,
             downloadingArticleIds = downloadingIds,
         )
     }.stateIn(

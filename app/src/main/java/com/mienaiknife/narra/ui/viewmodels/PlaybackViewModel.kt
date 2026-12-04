@@ -39,7 +39,7 @@ constructor(
             playbackManager.currentPosition,
             playbackManager.duration,
         ) { currentArticle, isPlaying, isBuffering, currentPosition, duration ->
-            val articleToShow = if (currentArticle?.isInQueue == true || isPlaying) currentArticle else null
+            val articleToShow = if (currentArticle?.isInQueue == true || isPlaying || isBuffering) currentArticle else null
             PlaybackUiState(
                 currentArticle = articleToShow,
                 isPlaying = isPlaying,

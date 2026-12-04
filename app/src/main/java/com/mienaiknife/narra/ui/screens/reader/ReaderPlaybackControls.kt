@@ -226,12 +226,21 @@ fun ReaderPlaybackControls(
 
                     // Play/Pause
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        val bufferingDesc = stringResource(R.string.reader_buffering_desc)
                         IconButton(
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 onTogglePlayPause()
                             },
-                            modifier = Modifier.size(64.dp),
+                            modifier = Modifier
+                                .size(64.dp)
+                                .then(
+                                    if (uiState.isBuffering) {
+                                        Modifier.semantics { contentDescription = bufferingDesc }
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
                         ) {
                             if (uiState.isBuffering) {
                                 CircularProgressIndicator(

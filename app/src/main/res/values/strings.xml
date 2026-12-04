@@ -569,6 +569,7 @@
     <string name="reader_image_prefix">Image: %1$s</string>
     <string name="reader_playing_prefix">Playing %1$s. Tap to open player</string>
     <string name="reader_paused_prefix">Paused %1$s. Tap to open player</string>
+    <string name="reader_buffering_desc">Preparing audio</string>
     <string name="reader_link_to">" link to %1$s "</string>
     <string name="reader_paragraph_semantics">Paragraph %1$d of %2$d</string>
     <string name="reader_unknown">Unknown</string>
