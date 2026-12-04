@@ -26,6 +26,13 @@ This document outlines critical implementation details required to maintain resp
 - **Unique Session ID:** Always set a static, unique ID in `MediaLibrarySession.Builder.setId("NarraPlaybackSession")`.
 - **Advertising Commands:** Explicitly grant `Player.COMMAND_PLAY_PAUSE` and other standard commands in `onConnect`, even if the player already advertises them. This increases the session's "weight" in the system's priority stack.
 
+## 2b. Every Resume Must Start PlaybackService
+**Problem:** `TtsPlayer` is a process-wide singleton, so audio can be started without the service that owns the `MediaSession`. Tapping a word in the reader calls `seekToWord()`, which sets `playWhenReady` and speaks directly; it used to skip `PlaybackService` entirely. With no session registered, `dumpsys media_session` shows `updateMediaButtonSessionIfNeeded, skipping uid=<narra>` and routes every hardware key to the manifest receiver instead. On API 26+ `MediaButtonReceiver` intentionally accepts only PLAY/PLAY_PAUSE/HEADSETHOOK (to avoid starting a foreground service from a PAUSE), so the headset's button does nothing while Narra is audibly playing.
+
+**Solution:** `PlaybackManager` observes `TtsPlayer` and calls `startPlaybackService()` whenever `playWhenReady` becomes true, regardless of which entry point resumed playback. Playback must never run without a session; keeping the service alive after pause is also what lets the next play press reach the session directly instead of the receiver.
+
+**Verification:** While Narra is playing, `dumpsys media_session` must contain `Media button session is com.mienaiknife.narra/...`, never `Media button session is null`. The log must not print `updateMediaButtonSessionIfNeeded, skipping uid=<narra's uid>`.
+
 ## 3. Silence Player (Audio Priority Claim)
 **Problem:** Because Narra's audio is delegated to the system TTS process (`com.google.android.tts` or similar), the Android system does not recognize Narra as the primary audio producer. Consequently, Narra "loses" media button priority to other background apps that are seen as active producers (e.g., Spotify, AntennaPod).
 

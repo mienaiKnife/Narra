@@ -38,9 +38,11 @@ changing the relevant area.
   existing file (`.bak_<timestamp>`) and recreates the database. See
   [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - **Playback state contract**: `TtsPlayer` MUST report `STATE_IDLE` whenever `getState()` exposes a
-  `PlaybackException`. Samsung devices require the `MediaButtonReceiver`/session-extras workarounds,
-  and widgets must use direct `Intent` signals (e.g. `ACTION_TOGGLE`) to `PlaybackService`, never
-  `MediaController`. See [docs/PLAYBACK_LIFECYCLE.md](docs/PLAYBACK_LIFECYCLE.md) and
+  `PlaybackException`. Audio must never play without `PlaybackService` running, because the service
+  owns the `MediaSession`; `PlaybackManager` starts it whenever `playWhenReady` becomes true.
+  Samsung devices require the `MediaButtonReceiver`/session-extras workarounds, and widgets must use
+  direct `Intent` signals (e.g. `ACTION_TOGGLE`) to `PlaybackService`, never `MediaController`. See
+  [docs/PLAYBACK_LIFECYCLE.md](docs/PLAYBACK_LIFECYCLE.md) and
   [docs/samsung-media-session-fixes.md](docs/samsung-media-session-fixes.md).
 - **Content normalization**: RSS, EPUB, and web content flow through the specialized repositories
   (`ArticleRepository`, `FeedRepository`, `ImportExportRepository`) into the common `Article` model;
@@ -55,8 +57,12 @@ changing the relevant area.
   built-in supplement; the downloaded base is never modified and user entries win by last-wins. The
   2.x frontend silently drops words the lexicon lacks, so the OOV pass
   (`SpeechTextPreparer` + `LexiconIndex`) must stay in front of synthesis to keep unknown words
-  audible. A model whose language has no sourced lexicon must fail loudly (`TtsState.Error`), never
-  play silence. See [docs/TTS_ENGINES.md](docs/TTS_ENGINES.md#known-issue-dropped-out-of-vocabulary-words-sherpa-onnx-2x).
+  audible. For models that accept `GenerationConfig.phonemeCodepoints`, `PhonemePlanner` resolves
+  known words and phrases from the merged lexicon and calls `EnglishLtsGraphemeToPhoneme` for the
+  rest; letter spelling remains the fallback for ZipVoice, non-English models, and any phone the
+  model's `tokens.txt` lacks. A model whose language has no sourced lexicon must fail loudly
+  (`TtsState.Error`), never play silence. See
+  [docs/TTS_ENGINES.md](docs/TTS_ENGINES.md#known-issue-dropped-out-of-vocabulary-words-sherpa-onnx-2x).
 - **Sherpa-ONNX word highlighting**: native timestamps exist in the C++ core (v1.13.4+) but are not
   exposed in the Java/JNI bindings as of v2.0.2, so `SherpaTtsEngine` times words with the Kaldi
   HMM/GMM `ForcedAligner` (audio + transcript → word intervals) on each per-sentence `generate`

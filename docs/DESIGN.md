@@ -422,7 +422,9 @@ A flat `surfaceContainer` strip above the bottom navigation, hidden when no arti
 shows a 64 dp thumbnail, a two-line `bodyMedium` title, a one-line `labelSmall` source, a 32 dp
 play/pause icon, and a 5 dp progress bar clipped to 2 dp using `primary` over
 `primaryContainer`. The thumbnail falls back to a source-specific icon (EPUB, RSS, or web) while
-the image loads. Tapping the strip opens the reader.
+the image loads. Tapping the strip opens the reader. While the player is buffering, the mini
+player, reader play/pause control and the current queue row replace the play/pause icon with an
+indeterminate `CircularProgressIndicator`; the button still cancels playback when tapped.
 
 Spacing: the thumbnail-to-text gap is `mediaGap`, the play/pause button carries `inlineGap` on all
 four sides (so it sits 8 dp from the strip's top, bottom, and trailing edge), and the title/source
@@ -617,9 +619,11 @@ padding and separate stacked text fields with `fieldGap`.
   articles.
 - **Reader:** full-screen and outside the bottom navigation. It uses `background`,
   `readerHorizontal` side padding, and its own overlay controls. The current paragraph has a
-  `primary` 15–20% background; the current word is drawn with a `primary` 40% highlight; links are
-  `primary` and switch to `onSurface` when they fall under the word highlight. Keep those alphas
-  consistent when refining the reader.
+  `primary` 15–20% background; the current word is drawn with a `primary` 40% highlight, including
+  inside table cells; links are `primary` and switch to `onSurface` when they fall under the word
+  highlight. Keep the word highlight visible whenever on-screen text is being read: a paragraph
+  tint without a word highlight is only acceptable while the spoken text has no on-screen words,
+  such as image alt text. Keep those alphas consistent when refining the reader.
 - **Widget:** the Glance widget is dark-only. It uses `NarraWidget.DarkThemeColors` (the app's
   `DarkColorScheme`), 12 dp corners, and the same background/surface pairing as the app. Glance
   cannot read `LocalNarraSpacing`, so the widget keeps its own dp values — stay on the 4 dp grid

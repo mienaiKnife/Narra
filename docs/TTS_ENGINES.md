@@ -27,15 +27,16 @@ Every TTS implementation must reside in its own package under `com.<package>.tts
         - Only languages listed in `ModelLexicons` are supported. For any other language the engine reports `TtsState.Error` rather than synthesizing silence. Add a language only when a lexicon can actually be sourced.
         - Coverage is word-based: the native layer reports `OOV word skipped` for anything the lexicon lacks and omits that word while the rest of the sentence still synthesizes. Only `,` `.` `!` `?` `;` `:` are stripped from a token before lookup; every other mark (`(`, `)`, quotes, brackets, `#`, `/`, …) stays part of the key, so `(or` misses and the whole word is dropped. `SpeechTextNormalizer` therefore separates those marks from the adjacent letters — see **Text normalization**. Do not assume arbitrary punctuation is tolerated just because commas are.
         - `LexiconSupplement` patches confirmed common-word holes (`her`, `or`, `per`, `seem`, `technician`, British `-ise` forms, `enquiries`, …). Its pronunciations are copied from related entries in the same downloaded lexicon (`or` from `ore`, `technician` from `technicians`, `organise` from `organize`); every key was checked against the live file before being added. The large lexicon itself is still a runtime download.
-        - For the remaining holes, `SpeechTextPreparer` runs after `SpeechTextNormalizer` and uses `LexiconIndex` to rewrite only what the native engine would drop. The index holds sorted 64-bit hashes of the merged file's single-word keys (a little over 1 MB instead of ~168k strings) plus the components of its 690 multi-word entries, so phrase parts are treated as known. A hash collision can only make a genuinely OOV word look known (and get dropped as before); it never rewrites a real word. Rewriting rules: possessives prefer a known plural (`company's` → `companies`) and never emit a separate "s"; `s'` drops the apostrophe; contractions already in the lexicon (`it's`, `let's`) are kept; hyphenated compounds stay as-is when every piece is known, otherwise the pieces are spaced so the native hyphen-join cannot hide a spelled word; short all-caps acronyms are spelled (`LLM` → `L L M`); unknown compounds are decomposed (`multimodal` → `multi modal`, `wokeness` → `woke ness`, `downloadable` → `download able`) or reduced to a known stem; everything else is spelled letter by letter (`Balaji` → `b a l a j i`). Words longer than 40 characters, and words whose non-ASCII letters cannot be ASCII-folded (`café` → `cafe` is folded; Greek or CJK is not), are left unchanged rather than mangled. Expect names to be spelled, not pronounced correctly: there is no G2P model, which is the documented trade-off for never leaving a word silent.
+        - For the remaining holes, `SpeechTextPreparer` runs after `SpeechTextNormalizer` and uses `LexiconIndex` to rewrite only what the native engine would drop. The index holds sorted 64-bit hashes of the merged file's single-word keys (a little over 1 MB instead of ~168k strings) plus the components of its 690 multi-word entries, so phrase parts are treated as known. A hash collision can only make a genuinely OOV word look known (and get dropped as before); it never rewrites a real word. Rewriting rules: possessives keep the known singular stem (`company's` → `company`) and never emit a separate "s"; `s'` drops the apostrophe; contractions already in the lexicon (`it's`, `let's`) are kept; a plural uses its known singular before any compound split (`APIs` → `api`), and an all-caps acronym plural keeps its letters without the "s" (`GPUs` → `G P U`); hyphenated compounds stay as-is when every piece is known, otherwise the pieces are spaced so the native hyphen-join cannot hide a spelled word; short all-caps acronyms are spelled (`LLM` → `L L M`), including the few initialisms whose lowercase spelling is a common word (`US` → `U S`, `UN` → `U N`) — the native lookup is case-insensitive, so without that override it would read the word — while acronyms the lexicon already keys with a letter pronunciation (`ID`, `AI`, `TV`, `PC`, `UK`, `USA`) stay on the dictionary path; PascalCase and camelCase compounds split at their case boundaries (`OpenCode` → `Open Code`, `mienaiKnife` → `mienai Knife`) so each part is looked up — or falls back on its own — instead of the whole joined word being spelled out, while a joined spelling the lexicon already knows is left alone; unknown compounds are decomposed (`multimodal` → `multi modal`, `wokeness` → `woke ness`, `downloadable` → `download able`) or reduced to a known stem; everything else is spelled letter by letter (`Balaji` → `b a l a j i`). Words longer than 40 characters, and words whose non-ASCII letters cannot be ASCII-folded (`café` → `cafe` is folded; Greek or CJK is not), are left unchanged rather than mangled. Names that the lexicon lacks are pronounced by the letter-to-sound fallback on models that accept pre-phonemized input; see **Pre-phonemized synthesis**. ZipVoice and non-English models still spell.
         - Licensing: `lexicon-en-us.txt` is generated from CMUDict (BSD-2-Clause) plus the espeak-ng `en_list` (espeak-ng is GPL-3.0), and the release asset itself carries no license header. It is downloaded at runtime and never bundled or committed, so it is not redistributed in the APK. `LexiconSupplement` is hand-derived: each pronunciation copies the phonemes of a related entry from that same file (CMUDict itself was not consulted), so it shares the lexicon's provenance while staying a tiny versioned part of the app rather than a redistribution. User pronunciations are the user's own small metadata stored in settings and appended to a merged copy on the device; they never ship in the APK and are not a redistribution of the lexicon. Treat lexicons as copyleft-adjacent when adding other languages.
     - **Word Highlighting**: `SherpaTtsEngine` times words with the Sherpa-ONNX `ForcedAligner`: it aligns each synthesized sentence against the transcript that produced it and turns the returned word intervals into highlight boundaries. Native word timestamps are still **not** exposed in the Kotlin/JVM bindings as of v2.0.2 (`GeneratedAudio` carries only `samples` and `sampleRate`), and the 2.x lexicon frontend exposes no timings of its own.
-        - `SherpaTtsEngine` synthesizes one sentence segment per `generate` call (Sherpa's frontend already runs with `maxNumSentences = 1`, so the audio is unchanged; short sentences are grouped so abbreviations are not read as standalone sentences). That gives the aligner one exact audio span and transcript per sentence instead of one long paragraph to align. The boundaries are sent to playback ahead of each segment's audio. Keep `splitIntoSentences` aligned with Sherpa's own sentence terminators. It also declines to split at the period of a known abbreviation (`Mr.`, `Dr.`, `etc.`, `e.g.`, `a.m.`, `Fig.`), at a dotted initialism (`U.S.`, `Ph.D.`), at a single capital initial (`J. R. R. Tolkien`), inside an unclosed `(`/`[`, or at a decimal point; without that guard the engine receives fragments such as `…(e.` + `g., a hazard symbol…`. `TtsPlayer` reports estimated real milliseconds (not one second per paragraph) and queues only a bounded look-ahead; see [PLAYBACK_LIFECYCLE.md](PLAYBACK_LIFECYCLE.md#position-mapping) before changing either.
+        - `SherpaTtsEngine` synthesizes one sentence segment per `generate` call (Sherpa's frontend already runs with `maxNumSentences = 1`, so the audio is unchanged; short sentences are grouped so abbreviations are not read as standalone sentences, and segments longer than `MAX_SEGMENT_CHARS` are split at clause punctuation — a segment reaches playback only after it is fully synthesized, and phones synthesize this voice at roughly 1.5x real time, so an unsplit 350-character sentence used to delay its own first sample by many seconds and was heard as silence after the preceding short paragraph). That gives the aligner one exact audio span and transcript per sentence instead of one long paragraph to align. The boundaries are sent to playback ahead of each segment's audio. Keep `splitIntoSentences` aligned with Sherpa's own sentence terminators. It declines to split at the period of a known abbreviation (`Mr.`, `Dr.`, `etc.`, `e.g.`, `a.m.`, `Fig.`), at a dotted initialism (`U.S.`, `Ph.D.`), at a single capital initial (`J. R. R. Tolkien`), inside an unclosed `(`/`[`, or at a decimal point, and its long-segment split never falls inside parentheses/brackets or inside a token such as `1,000`; without those guards the engine receives fragments such as `…(e.` + `g., a hazard symbol…`. `TtsPlayer` reports estimated real milliseconds (not one second per paragraph) and queues only a bounded look-ahead; see [PLAYBACK_LIFECYCLE.md](PLAYBACK_LIFECYCLE.md#position-mapping) before changing either.
         - **Package**: `ForcedAlignerModels` maps a language to an `fa-models` release archive (English: `english-mfa-v3.1.0.tar.bz2`, ~47 MB) and `ModelRepository.ensureForcedAlignerAvailable(language)` downloads it once into `files/tts_models/forced_aligners/<language>/`, flattening the archive's top-level directory so `ForcedAlignerConfig` opens the directory directly. It is never bundled, is shared by every voice of that language, and is fetched on the first sentence that is actually played — not during engine initialization — so browsing the voice list costs nothing. The English package is the Montreal Forced Aligner `english_mfa` GMM-HMM acoustic model (CC BY 4.0), listed in the licenses screen.
         - **Mapping**: the aligner reports one interval per whitespace token of the transcript that contains a letter or digit; punctuation-only tokens yield no interval and silences are reported as empty intervals. `alignedWordBoundaries` requires the two counts to match, converts seconds to frames relative to the sentence's position in the stream, and clamps any malformed interval so the highlight never moves backwards. On a mismatch (a sentence the acoustic model could not reach) it returns `null`, and the estimate is used instead.
-        - `SpeechTextPreparer` rewrites can speak one displayed word as several tokens (`ChatGPT` → `c h a t g p t`, `multimodal` → `multi modal`). Each token maps back into a slice of the original word's character range, so `mergeAdjacentBoundaries` merges touching display ranges into a single highlight that spans the whole word, and every highlight still points at the reader's text rather than the synthesized text.
-        - **Fallback**: `estimateWordBoundaries` still runs while the package downloads, for a language without an aligner, and for utterances the aligner cannot align. Playback must never wait for a download, so a failure only degrades accuracy. Opening the model takes ~0.4 s and aligning a sentence takes a few milliseconds on x86-64; both happen inline in the synthesis loop, which already runs one sentence ahead of playback.
-    - **Text normalization**: `SpeechTextNormalizer` spells out digits before synthesis because the 2.x lexicons contain no numbers, and anything out of vocabulary is silently skipped by the native library. It handles integers (with separators), decimals, percentages, currency, ordinals, numeric ranges (`1990-2000` → "… to …"), `CVE-2026`-style prefixes, `&`, em/en dashes (turned into a comma so the pause survives), letter/digit identifiers (`v0.1` → "v zero point one"), typographic apostrophes (`I’m` → `I'm`; the lexicon keys contractions with U+0027, and a curly apostrophe makes the native tokenizer split them into `I` + `m`, heard as "I em"), and runs of sentence punctuation (`...`, `?!`, `!!!` → a single mark). Runs matter because the native frontend ends a sentence at every `.`, `!`, `?`, `;` and `:`: an ellipsis normally leaves it synthesizing sentences that contain only punctuation, which the vocoder renders as a click/noise. It also reads four-digit years as years (`1968` → "nineteen sixty-eight", `2017` → "twenty seventeen", `1900` → "nineteen hundred") and their decades (`1990s` → "nineteen nineties", `2000s` → "two thousands", `2010s` → "twenty tens"), and a day-of-month after a month name as an ordinal (`April 23` → "April twenty-third"); currency, percentages, decimals, thousands separators and numbers glued to a unit (`1968px`) keep their cardinal reading. Punctuation the native tokenizer does not strip — `(`, `)`, `[`, `]`, `{`, `}`, `<`, `>`, `"`, `«»`, `“”`, `#`, `/`, `|`, `+`, `=`, `~`, `^`, `*`, `@`, `_`, `$`, `%`, `©`, `°` and similar — is separated from the adjacent letters by a space, because `TokenizeFromLexiconStr` splits only on whitespace and strips only `,` `.` `!` `?` `;` `:`: left attached, `(or` becomes part of the lookup key and the whole word is dropped as OOV. `#3` drops the `#` and keeps the digit expansion ("three"). Abbreviations that contain periods are rewritten before synthesis because the native frontend ends a sentence at every `.`: `e.g.`/`i.e.` become "for example"/"that is", and dotted initialisms are joined (`U.S.` → `US`, `U.K.` → `UK`, `a.m.` → `am`, `Ph.D.` → `PhD`). Single-word abbreviations such as `Mr.` are left alone — `splitIntoSentences` declines to split on them, and their bare form is sometimes missing from the lexicon. The ASCII apostrophe is deliberately not separated, since the lexicon keys contractions and possessives with it. Each rewrite keeps a character mapping back to the displayed paragraph: `TtsState.Speaking.start/end` are offsets into the reader's text, not into the synthesized text. `SpeechTextPreparer` then applies the lexicon-aware OOV pass described above, composing its mapping with the normalizer's. Add normalizer rules together with `SpeechTextNormalizerTest`; the OOV pass is covered by `SpeechTextPreparerTest`, and `LexiconPatcher`/`LexiconIndex` have their own temp-file tests. Keep the mapping invariant (mapped ranges must stay inside the original string).
+        - `SpeechTextPreparer` rewrites can speak one displayed word as several tokens (`ChatGPT` → `c h a t g p t`, `multimodal` → `multi modal`). Each token maps back into a slice of the original word's character range, so `mergeAdjacentBoundaries` merges touching display ranges into a single highlight that spans the whole word, and every highlight still points at the reader's text rather than the synthesized text. Touching ranges are **not** merged when the character they meet on is a word separator (see `isHighlightSeparatorAt`): an em/en dash becomes `", "` before synthesis, so the token before it ends on the dash while the next token starts on the following letter, and `photograph—annotated` must remain two highlights instead of one spanning both words.
+        - **Word edges**: `isHighlightSeparatorAt` treats brackets as separators and quote marks as separators when they wrap a word (`“word”`, `'word'`, `(word)`), while an apostrophe between letters (`don't`, `rock’n’roll`) stays part of the word. `expandToWordRange`, seek snapping, and tap-to-seek all use the same predicate, so the highlight, resume point, and tap target never include the wrapping punctuation. The estimator drops punctuation-only tokens with the same rule.
+        - **Fallback**: `estimateWordBoundaries` still runs while the package downloads, for a language without an aligner, and for utterances the aligner cannot align. It tokenizes with the same `spokenTokens` filter as the aligner, so a punctuation-only run such as the `(` and `)` that `SpeechTextNormalizer` separates from a word produces no boundary and the word is highlighted on its own. Playback must never wait for a download, so a failure only degrades accuracy. Opening the model takes ~0.4 s and aligning a sentence takes a few milliseconds on x86-64; both happen inline in the synthesis loop, which already runs one sentence ahead of playback.
+    - **Text normalization**: `SpeechTextNormalizer` spells out digits before synthesis because the 2.x lexicons contain no numbers, and anything out of vocabulary is silently skipped by the native library. It handles integers (with separators), decimals, percentages, currency (including a magnitude suffix, so `$500k` → "five hundred thousand dollars" and `$5 million` → "five million dollars"), ordinals, numeric ranges (`1990-2000` → "… to …"), `CVE-2026`-style prefixes, `&`, em/en dashes (turned into a comma so the pause survives), letter/digit identifiers (`v0.1` → "v zero point one"), typographic apostrophes (`I’m` → `I'm`; the lexicon keys contractions with U+0027, and a curly apostrophe makes the native tokenizer split them into `I` + `m`, heard as "I em"), and runs of sentence punctuation (`...`, `?!`, `!!!` → a single mark). Runs matter because the native frontend ends a sentence at every `.`, `!`, `?`, `;` and `:`: an ellipsis normally leaves it synthesizing sentences that contain only punctuation, which the vocoder renders as a click/noise. It also reads four-digit years as years (`1968` → "nineteen sixty-eight", `2017` → "twenty seventeen", `1900` → "nineteen hundred") and their decades (`1990s` → "nineteen nineties", `2000s` → "two thousands", `2010s` → "twenty tens"), and a day-of-month after a month name as an ordinal (`April 23` → "April twenty-third"); currency, percentages, decimals, thousands separators and numbers glued to a unit (`1968px`) keep their cardinal reading. Punctuation the native tokenizer does not strip — `(`, `)`, `[`, `]`, `{`, `}`, `<`, `>`, `"`, `«»`, `“”`, `#`, `/`, `|`, `+`, `=`, `~`, `^`, `*`, `@`, `_`, `$`, `%`, `©`, `°` and similar — is separated from the adjacent letters by a space, because `TokenizeFromLexiconStr` splits only on whitespace and strips only `,` `.` `!` `?` `;` `:`: left attached, `(or` becomes part of the lookup key and the whole word is dropped as OOV. `#3` drops the `#` and keeps the digit expansion ("three"). Abbreviations that contain periods are rewritten before synthesis because the native frontend ends a sentence at every `.`: `e.g.`/`i.e.` become "for example"/"that is", and dotted initialisms are joined (`U.S.` → `US`, `U.K.` → `UK`, `a.m.` → `am`, `Ph.D.` → `PhD`). Single-word abbreviations such as `Mr.` are left alone — `splitIntoSentences` declines to split on them, and their bare form is sometimes missing from the lexicon. URLs are shortened before synthesis to `link to <host>` by `RichTextSpeakable`: scheme, `www.`, port, path, query and fragment are dropped, so both engines announce `https://example.com/a` as "link to example dot com". Email addresses are the exception: `RichTextSpeakable` leaves them in place, and this normalizer reads the whole address (`admin@example.com` → "admin at example dot com", `first.last@example.com` → "first dot last at example dot com") so the local part and the `@` are not lost. If a URL survives that pass (the setting is off, or the string was not recognized), this normalizer reads its structure instead of dropping it — the scheme is spelled and the marks become words (`https://example.com/a?q=1` → "h t t p s colon slash slash example dot com slash a question mark q equals one"), `www` is spelled, and sentence punctuation after the address is left to the normal punctuation path. The ASCII apostrophe is deliberately not separated, since the lexicon keys contractions and possessives with it. Each rewrite keeps a character mapping back to the displayed paragraph: `TtsState.Speaking.start/end` are offsets into the reader's text, not into the synthesized text. `SpeechTextPreparer` then applies the lexicon-aware OOV pass described above, composing its mapping with the normalizer's; the phoneme planner runs per sentence over the same normalized mapping and uses the same source indices. Add normalizer rules together with `SpeechTextNormalizerTest`; the OOV pass is covered by `SpeechTextPreparerTest`, and `LexiconPatcher`/`LexiconIndex` have their own temp-file tests. Keep the mapping invariant (mapped ranges must stay inside the original string).
 - **Delegating Engine** (`/tts/common`): A wrapper that delegates to the currently selected engine, allowing for seamless switching at runtime. Both implementations are injected lazily, so selecting one never constructs the other — the on-device engine loads a large ONNX model and indexes the pronunciation lexicon, which must not happen just because the app started.
 - **Cloud Providers** (`/tts/cloud`): (Planned) Will handle network-based synthesis (Google Cloud, OpenAI, etc.).
 
@@ -57,11 +58,12 @@ On-device voices are described by a typed `VoiceProfile` on `TtsModel`
 must have the same language, which `TtsModelCatalogTest` asserts. Adding a locale does **not** add
 lexicon support.
 
-`locale` describes the model as a whole, so a multi-accent model can only carry a majority label:
-`kokoro-en-v0_19` ships 7 American and 4 British voices, and its `en-US` tag is shown to the user even
-when a British speaker is selected. Per-speaker accent is not modelled in `CuratedVoice` because
-Sherpa exposes only `sid`; add a field there (and a matching `VoiceProfile` field) before claiming
-per-voice accents.
+`locale` describes the model as a whole. A model that spans accents carries only the language tag,
+because a region would mislabel part of its speaker list: `kokoro-en-v0_19` ships 7 American and 4
+British voices, so its `en` tag renders as "English" rather than "American English". Single-accent
+models keep their region (`en-US` → "American English"). Per-speaker accent is not modelled in
+`CuratedVoice` because Sherpa exposes only `sid`; add a field there (and a matching `VoiceProfile`
+field) before claiming per-voice accents.
 
 The UI renders the profile as one localized line in `ui/screens/VoiceMetadataLabels.kt`
 (`quality · accent · gender/voice count`, for example `Low quality · American English · Female`).
@@ -198,11 +200,20 @@ See the **Lexicons (2.x)** and **Text normalization** bullets under On-Device AI
   forms, `enquiries` from `enquiry`). `LexiconPatcher` merges it into `lexicon-en-us.narra.txt`
   without modifying the download.
 - `LexiconIndex` + `SpeechTextPreparer` rewrite the remaining words the native engine would drop:
-  possessives use a known plural and never emit "ess"; hyphen compounds, acronyms and derived words
-  are decomposed or spelled. `SpeechTextNormalizer` additionally separates punctuation the native
-  tokenizer cannot strip (`(`, `)`, quotes, brackets, `#`, `/`, ...) from the words around it, so a
+  possessives keep the known singular (the phoneme path appends the real /s/, /z/ or /ɪz/), plurals
+  use a known singular before any compound split, PascalCase/camelCase compounds split at their case
+  boundaries, and hyphen compounds, acronyms and derived words are decomposed or spelled.
+  `SpeechTextNormalizer` additionally separates punctuation the native tokenizer cannot strip (`(`,
+  `)`, quotes, brackets, `#`, `/`, ...) from the words around it, so a
   known word is never hidden inside a larger OOV token. This keeps every word audible while
   preserving the character mapping used by per-word highlighting.
+- `EnglishLtsGraphemeToPhoneme` provides a dictionary-independent pronunciation for the words left
+  over. It runs the BSD-licensed CMU6 letter-to-sound rules and maps their ARPAbet output through
+  `ArpabetToIpa`, so the result uses the same phone inventory as the downloaded lexicon. The
+  `PhonemePlanner` uses dictionary phones for known words and phrases and LTS only for the roots no
+  dictionary covers; spelling remains the last resort. The engine passes the result through
+  `GenerationConfig.phonemeCodepoints` for sentences that need it, so the word is no longer spelled
+  out.
 - The fallback is deliberately conservative: words longer than 40 characters and non-ASCII words that
   cannot be ASCII-folded are left alone, and components of multi-word lexicon entries are treated as
   known (a word that only exists inside a phrase is therefore not rewritten when it appears alone).
@@ -212,22 +223,81 @@ See the **Lexicons (2.x)** and **Text normalization** bullets under On-Device AI
 
 ### Limitations and trade-offs
 
-- **Names are spelled, not pronounced.** Without a G2P model, `Balaji` becomes "b a l a j i". This is
-  the accepted trade-off for never leaving a word silent; a G2P/pre-phonemization path is future work.
-  Users can add a custom pronunciation for the names that matter (see below).
+- **Names are pronounced by LTS, not guaranteed correct.** A model that accepts pre-phonemized input
+  no longer spells an OOV name; it says what the CMU6 rules produce (`Balaji` → roughly
+  "bal-ah-jee"). Irregular brands and names can still be wrong (`Kubernetes` is a useful stress
+  test). Custom pronunciations override the result (see below).
 - **Decomposition can be semantically odd.** An OOV word that splits into two known words may be read
   as those words (`wokeness` -> "woke ness" is useful; the classic `therapist` failure mode is
   possible for a genuinely unknown word). Keep an eye on this when adding words.
-- **Some holes remain in the fallback's output.** `quantization` is currently spelled because no
-  decomposition produces a natural reading. Adding high-value technical terms to the supplement is
-  the preferred fix.
-- **English only.** The rewrite rules are English-specific; another language needs its own strategy
-  rather than letter-by-letter spelling.
-- **Index cost.** Loading the index takes roughly 100–150 ms on desktop-class hardware and runs once
-  per engine initialization on `Dispatchers.IO`. `LexiconIndex` caches the built index for the file
-  it came from, keyed on path + size + last-modified time, so a voice-tuning slider that reopens the
-  engine does not re-read and re-hash the 6 MB lexicon; a regenerated `.narra.txt` has a new mtime
-  and reloads. Key normalization skips both NFC passes for ASCII lines (>99% of the file).
+- **Some model/language combinations still spell.** ZipVoice ignores `phoneme_codepoints`, and the
+  bundled rules are English-only; those keep the text/spelling path. Adding another language needs a
+  language-specific G2P or pre-phonemized source, not this table.
+- **English only.** The rewrite and LTS rules are English-specific; another language needs its own
+  strategy rather than letter-by-letter spelling.
+- **Index cost.** Loading the membership index takes roughly 100–150 ms on desktop-class hardware and
+  runs once per engine initialization on `Dispatchers.IO`. `LexiconIndex` caches the built index for
+  the file it came from, keyed on path + size + last-modified time, so a voice-tuning slider that
+  reopens the engine does not re-read and re-hash the 6 MB lexicon; a regenerated `.narra.txt` has a
+  new mtime and reloads. Key normalization skips both NFC passes for ASCII lines (>99% of the file).
+  The pre-phonemized path adds `LexiconPronunciations`, which keeps a sorted hash table plus a compact
+  UTF-8 phone pool (roughly 5–8 MB for the current 168k-word lexicon) and has the same
+  path/size/mtime cache; it is built only for models and languages that can use the phoneme path. A
+  JVM smoke test over the 327k regenerated lexicon (index + pronunciation table + phone inventory)
+  took about 1.2 seconds; both loads run on `Dispatchers.IO` during initialization, not during
+  playback.
+
+### Letter-to-sound rules and pre-phonemized synthesis (G2P)
+
+`EnglishLtsGraphemeToPhoneme` is the first implementation of the `GraphemeToPhoneme` interface. It
+parses `app/src/main/resources/com/mienaiknife/narra/tts/ondevice/lts-en-us.txt`, the unmodified
+CMU6 letter-to-sound decision tree from FreeTTS (261 KB, 13,100 states, BSD-style; provenance and the
+SHA-256 are in [ASSETS.md](ASSETS.md#letter-to-sound-rules)). The rules emit ARPAbet, which
+`ArpabetToIpa` maps onto the shared lexicon's IPA inventory; the only non-ARPAbet symbol, `ax`, maps
+to `AH0` (`ə`).
+
+The synthesis path is:
+
+1. `SherpaTtsEngine` normalizes the paragraph once, then processes one sentence at a time so the
+   source mapping for highlighting stays exact.
+2. `PhonemePlanner` resolves the sentence from `LexiconPronunciations`. If every word and phrase is
+   covered, it returns `null` and the sentence keeps the native lexicon path unchanged.
+3. Otherwise it builds phones for the whole sentence: known words and longest-match phrases from the
+   merged lexicon, possessive and plural suffixes computed from the stem's final phone (/s/, /z/ or
+   /ɪz/; a known contraction such as `it's` keeps its dictionary entry), the hyphen/acronym rules,
+   LTS for unknown roots, and letter-by-letter spelling only if LTS cannot produce anything. An
+   accented OOV spelling is ASCII-folded before LTS (`d'Opéra` → `dopera`): the rules only cover
+   `a`-`z`, and rejecting one token would abandon the whole sentence plan, sending every other OOV
+   word in it to spelling. The plan keeps the native codepoint layout: a word's phones are
+   concatenated with no separator and exactly one space separates words. Piper's `tokens.txt` contains a real space symbol, so a space between every
+   phone would be turned into a word-boundary token for the whole sentence and make it sound wrong.
+4. `ModelPhoneInventory` filters the phones against the selected model's `tokens.txt`. A phone the
+   model does not know falls back to the text path rather than synthesizing a distorted word.
+5. The engine calls `generateWithConfigAndCallback("", genConfig.copy(phonemeCodepoints = …))`. If
+   the native model returns no audio, the sentence is retried on the text/spelling path.
+
+The intended order is dictionary first, then a generated plural/possessive suffix, then
+decomposition/inflection logic, then LTS, then spelling. LTS is a plausibility fallback, not a
+correctness guarantee: names and brands often have an irregular pronunciation the rules cannot
+know, and `Kubernetes` is a useful stress test.
+Custom pronunciations remain the authoritative override; they live in the merged lexicon, so
+`LexiconPronunciations` picks them up last-wins without special handling.
+
+Model support: VITS (Piper/icefall/coqui families), Matcha, Kokoro and Kitten accept
+`GenerationConfig.phonemeCodepoints`. ZipVoice explicitly ignores it, and Pocket/Supertonic have
+their own character frontends and no lexicon, so those keep the text path. The bundled LTS table is
+English-only, so other languages skip the planner even if their model type would support it.
+
+Highlighting still comes from the sentence transcript. The forced aligner may not know an OOV word
+and can fail on a phoneme sentence; `estimateWordBoundaries` then distributes the highlight by
+character weight, exactly as it does while the aligner package downloads. A sentence that uses the
+native text path keeps exact alignment.
+
+Cost: `LexiconPronunciations` reads the merged file once in the engine, reusing the sorted hashes
+already built by `LexiconIndex`; a caller without an index needs one extra pass to collect them. It
+keeps a compact phone pool of roughly 5–8 MB for the current 168k-word lexicon and caches by path +
+size + mtime. The LTS table is parsed once when the planner is built. Both happen on
+`Dispatchers.IO` during engine initialization, not during playback.
 
 ### Custom pronunciations
 
@@ -293,18 +363,26 @@ The engine config enables Sherpa's debug logging in debug builds only (`OfflineT
 follows `ApplicationInfo.FLAG_DEBUGGABLE`), so Logcat shows the native decisions while developing:
 
 ```bash
-adb logcat | grep -E "Lexicon matched|OOV word skipped|LogMatched"
+adb logcat | grep -E "Lexicon matched|OOV word skipped|LogMatched|Phoneme fallback|Phoneme synthesis"
 ```
 
-- `OOV word skipped: 'word'` means the lexicon lacks it. Check the merged file
-  (`files/tts_models/lexicons/lexicon-en-us.narra.txt`) and the preparer's output. If the word should
-  be common, add it to the supplement; if it is a name, brand, or new term, add a custom
+- `Phoneme fallback: <sentence>` is logged in debug builds when the planner found an OOV word and
+  switched the sentence to pre-phonemized input. `Phoneme synthesis returned no audio` means the
+  native model rejected that input; the engine fell back to the text path for the sentence.
+
+- `OOV word skipped: 'word'` means the native frontend dropped the word. If the sentence is on the
+  phoneme path, check why the planner fell back: the model type may not accept `phoneme_codepoints`
+  (ZipVoice), the language may be non-English, `tokens.txt` may lack one of the generated phones, or
+  the phoneme call may have returned no audio and triggered the text retry. Otherwise, check the
+  merged file (`files/tts_models/lexicons/lexicon-en-us.narra.txt`) and the preparer's output. If the
+  word should be common, add it to the supplement; if it is a name, brand, or new term, add a custom
   pronunciation under **Settings > Voices > Custom pronunciations**. The OOV fallback only applies
   to words the user has not overridden.
 - `Lexicon matched: 'word'` means the native frontend found it; any remaining problem is not
   vocabulary coverage (check apostrophes, punctuation, or the model itself).
-- `SpeechTextPreparer` is pure Kotlin; reproduce a rewrite with a `LexiconIndex.fromWords(...)`
-  fixture in `SpeechTextPreparerTest` instead of rebuilding the app.
+- `SpeechTextPreparer` and `PhonemePlanner` are pure Kotlin; reproduce a rewrite with a
+  `LexiconIndex.fromWords(...)` fixture in `SpeechTextPreparerTest`, or a plan with a temp lexicon
+  fixture in `PhonemePlannerTest`, instead of rebuilding the app.
 
 Do **not** fix a missing word by bundling the 6 MB lexicon or reintroducing espeak-ng. Keep the base
 downloadable, keep the supplement small and versioned, and keep the OOV pass in front of synthesis.

@@ -47,5 +47,5 @@ All sources are eventually mapped to the `Article` domain model, which tracks th
 For the Reader UI, Narra maps the domain `RichText` to a Compose `AnnotatedString` (`ui.utils.RichTextUi.kt`). This ensures that links are clickable and styles (bold, italic) are preserved while the TTS is speaking.
 
 ## Best Practices
-- **Speakable Text**: Use the `.toSpeakableText()` extension (`playback.RichTextSpeakable.kt`) to strip remaining UI-specific artifacts before sending content to the TTS engine.
+- **Speakable Text**: Use the `.toSpeakableText()` extension (`playback.RichTextSpeakable.kt`) to strip remaining UI-specific artifacts before sending content to the TTS engine. It replaces footnotes with spaces and shortens URL-like link text and plain-text URLs to `link to <host>`, returning a character map plus whole-span replacement ranges so highlighting still points at the reader's text. Email addresses are exempt from shortening so they are read as an address (`admin at example dot com`) rather than `link to example.com`. Highlighting must map ranges with `SpeakableText.mapTtsRangeToOriginal`, which expands any word spoken from a shortened URL to the entire original URL instead of a slice of it.
 - **Background Parsing**: Heavy parsing (especially for large EPUBs) should always be performed off the main thread.

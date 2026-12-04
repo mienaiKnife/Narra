@@ -74,6 +74,11 @@ Coverage rules:
 
 Planned:
 
+- [x] Use the bundled BSD-licensed CMU6 letter-to-sound rules for words no dictionary covers, by
+      passing pre-phonemized input (`GenerationConfig.phonemeCodepoints`) for sentences with OOV
+      words. `PhonemePlanner` keeps the lexicon path for fully known sentences, filters generated
+      phones against the model's `tokens.txt`, and retries the text path if the native model returns
+      no audio; spelling remains the fallback for ZipVoice and non-English models.
 - [ ] Select the lexicon by locale rather than bare language: `en-US` uses
       `lexicon-en-us.txt`, `en-GB` uses `lexicon-en-gb.txt`, and other English locales fall back to
       `en-US`.

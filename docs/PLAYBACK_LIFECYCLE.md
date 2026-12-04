@@ -33,6 +33,15 @@ Samsung devices require a valid `MediaButtonReceiver` `PendingIntent` on the und
 activation. See [samsung-media-session-fixes.md](samsung-media-session-fixes.md) for full technical
 details.
 
+**Playback must never run without `PlaybackService`.** The service owns the `MediaSession`, and
+`TtsPlayer` is a process-wide singleton, so any code path that resumes audio must also start the
+service. `PlaybackManager` enforces this by starting the service whenever `playWhenReady` becomes
+true, including resumes that do not go through the play button (tapping a word in the reader calls
+`seekToWord()` and speaks directly). Without a session the system logs
+`updateMediaButtonSessionIfNeeded, skipping uid=…` and sends Bluetooth keys to the manifest
+`MediaButtonReceiver`, which drops everything except PLAY on API 26+. See
+[samsung-media-session-fixes.md#2b-every-resume-must-start-playbackservice](samsung-media-session-fixes.md#2b-every-resume-must-start-playbackservice).
+
 ## The Playback Flow
 
 1. **Initialization**: When the app starts, `PlaybackManager` restores the last played article from `PlaybackSettingsManager`.
@@ -41,9 +50,16 @@ details.
     - `TtsPlayer` requests audio focus.
     - It instructs the `TtsEngine` to synthesize paragraph by paragraph, keeping a bounded
       look-ahead window of paragraphs queued (see [Bounded Synthesis Look-Ahead](#bounded-synthesis-look-ahead)).
-    - `TtsPlayer` updates its playback state to `STATE_READY`, allowing `PlaybackService` to enter the foreground.
-4. **Synchronization**: As the `TtsEngine` speaks, it reports word-level progress. `TtsPlayer` translates these into `PositionInfo` updates, which the UI uses to highlight the current word/paragraph.
-5. **Article Transition**: When an article ends, `PlaybackManager` automatically fetches the next item from the `ContentRepository` queue, potentially playing a chime and announcing the new title. `ChimePlayer` plays the user's custom chime when one is stored and falls back to the bundled `chime_default` resource otherwise, so a missing or broken custom file never silences the transition. Notification artwork prefers the on-disk copy (`Article.localImageUrl`), because feed thumbnails and imported EPUB covers are already cached by `ImageDataSource`; only remote images are handed to Coil.
+    - It reports `STATE_BUFFERING` from the moment it hands a paragraph to the engine until the
+      first `TtsState.Speaking` event (or an error/end). Sherpa-ONNX can spend several seconds
+      synthesizing that first sentence; reporting `STATE_READY` early made `isPlaying` true and
+      showed the pause icon while the user still heard silence. `PlaybackManager.isBuffering`
+      mirrors it, so the reader controls, mini player and queue rows swap their play/pause icon
+      for a spinner.
+    - Once the engine is producing audio, `TtsPlayer` updates its playback state to `STATE_READY`,
+      allowing `PlaybackService` to enter the foreground.
+4. **Synchronization**: As the `TtsEngine` speaks, it reports word-level progress. `TtsPlayer` translates these into `PositionInfo` updates, which the UI uses to highlight the current word/paragraph. Character offsets are mapped back through `SpeakableText.mapTtsRangeToOriginal`, not by mapping the two endpoints independently: a spoken range that overlaps a shortened-link replacement (for example any word of "link to example.com") highlights the whole original URL instead of a slice of it. While a paragraph is current but the engine has not reported a word yet (buffering, the first word after a paragraph change, or the gap after `Finished`), `TtsPlayer` reports the word at the resume offset so on-screen text always has a word highlight. Image alt text is the exception: it has no on-screen word, so the reader tints the block instead.
+5. **Article Transition**: When an article ends, `PlaybackManager` automatically fetches the next item from the `ContentRepository` queue, potentially playing a chime and announcing the new title. Marking the finished article as finished removes it from the queue, so `PlaybackManager` holds it as the current article until the next one is swapped in; otherwise the queue observer would clear it and an open reader (which closes when the current article becomes null) would leave the screen mid-transition. `ChimePlayer` plays the user's custom chime when one is stored and falls back to the bundled `chime_default` resource otherwise, so a missing or broken custom file never silences the transition. Notification artwork prefers the on-disk copy (`Article.localImageUrl`), because feed thumbnails and imported EPUB covers are already cached by `ImageDataSource`; only remote images are handed to Coil.
 
 ## Audio Focus & Interruptions
 
@@ -103,6 +119,11 @@ Consequences to keep in mind:
   serialized forwarder coroutine preserves `enqueue()` order for the non-suspending caller. A single
   very long paragraph therefore cannot balloon memory either, and the queued text beyond those
   buffers is small.
+- Cancelling playback does not just drain those queues: `SherpaTtsEngine.stop()` bumps the session
+  and restarts the synthesis and playback workers. A bounded `send()` suspends, so draining the
+  queues cannot wake a producer already blocked on a per-stream event channel whose consumer has
+  gone away; without the restart every later `speak()`/`enqueue()` waited behind that stuck
+  coroutine and playback stayed in `STATE_BUFFERING` (the UI showed "Preparing audio" forever).
 
 ## Audio Prebuffering
 
