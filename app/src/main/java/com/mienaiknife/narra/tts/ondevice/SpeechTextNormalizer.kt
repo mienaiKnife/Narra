@@ -15,6 +15,8 @@
  */
 package com.mienaiknife.narra.tts.ondevice
 
+import com.mienaiknife.narra.utils.EmailText
+import com.mienaiknife.narra.utils.UrlText
 import java.util.Locale
 
 /**
@@ -50,6 +52,20 @@ internal class NormalizedSpeech(
         /** Mapping for text that was already speech-ready. */
         fun identity(text: String): NormalizedSpeech = NormalizedSpeech(text, IntArray(text.length) { it })
     }
+
+    /**
+     * Copies `range` into a standalone speech slice while keeping each character mapped to the
+     * original paragraph. Used to process one sentence at a time without losing highlight offsets.
+     */
+    fun slice(range: IntRange): NormalizedSpeech {
+        if (range.isEmpty()) return NormalizedSpeech("", IntArray(0))
+        require(range.first >= 0 && range.last < text.length) {
+            "Slice $range is outside text of length ${text.length}"
+        }
+        val sliceText = text.substring(range.first, range.last + 1)
+        val sources = IntArray(sliceText.length) { sourceIndexAt(range.first + it) }
+        return NormalizedSpeech(sliceText, sources)
+    }
 }
 
 /**
@@ -58,12 +74,19 @@ internal class NormalizedSpeech(
  * The 2.x lexicons contain no digits, so "2026" or "CVE-2026-120382" are dropped as out-of-
  * vocabulary words and the sentence loses information. This expands numbers, currency, percentages
  * and ordinals into words, reads four-digit years and their decades the way English speakers say
- * them ("1968" -> "nineteen sixty-eight", "1990s" -> "nineteen nineties"), replaces "&" with "and",
+ * them ("1968" -> "nineteen sixty-eight", "1990s" -> "nineteen nineties"), expands a currency
+ * magnitude so "$500k" and "$5 million" become "five hundred thousand dollars" and "five million
+ * dollars" instead of leaving the suffix stranded, replaces "&" with "and",
  * turns numeric ranges into "to", converts typographic apostrophes to the ASCII apostrophe the
  * lexicon uses as a key for contractions, collapses runs of sentence punctuation ("...", "?!",
  * "!!!") to a single mark, and separates punctuation the native tokenizer does not strip from the
- * words it is attached to. Only English output is produced because the on-device engine only ships
- * an English lexicon; models for other languages fail before reaching this class.
+ * words it is attached to. URLs are read as words for their punctuation (`https://example.com` ->
+ * "h t t p s colon slash slash example dot com") so the native tokenizer does not drop the scheme,
+ * dots and slashes or split the URL into several sentences at its periods and colon. Email addresses
+ * get the same treatment so an address is not half-dropped: `admin@example.com` becomes
+ * "admin at example dot com". Only English
+ * output is produced because the on-device engine only ships an English lexicon; models for other
+ * languages fail before reaching this class.
  */
 internal object SpeechTextNormalizer {
     /**
@@ -83,6 +106,45 @@ internal object SpeechTextNormalizer {
      * with it (`don't`, `controllers'`), and the native lookup already strips it at token edges.
      */
     private const val SEPARATED_PUNCTUATION = "()[]{}<>\"«»“”„‹›#/\\|+=~^*@©®™°_\$%`"
+
+    /** Spoken names for the symbols a URL can contain. */
+    private val URL_SYMBOLS = mapOf(
+        '.' to "dot",
+        '/' to "slash",
+        ':' to "colon",
+        '?' to "question mark",
+        '#' to "hash",
+        '&' to "and",
+        '=' to "equals",
+        '%' to "percent",
+        '-' to "dash",
+        '_' to "underscore",
+        '+' to "plus",
+        '@' to "at",
+        '~' to "tilde",
+        ',' to "comma",
+        ';' to "semicolon",
+        '!' to "exclamation mark",
+        '*' to "star",
+        '$' to "dollar",
+        '\'' to "apostrophe",
+        '(' to "open parenthesis",
+        ')' to "close parenthesis",
+        '[' to "open bracket",
+        ']' to "close bracket",
+        '{' to "open brace",
+        '}' to "close brace",
+        '\\' to "backslash",
+        '|' to "vertical bar",
+        '^' to "caret",
+        '`' to "backtick",
+    )
+
+    /**
+     * Magnitudes a currency amount can carry: `$500k`, `$5 thousand`, `$5 million`, `$2 billion`.
+     * `k` is the abbreviated thousand; the others are whole words after optional whitespace.
+     */
+    private val CURRENCY_MAGNITUDES = listOf("thousand", "million", "billion", "trillion")
 
     /** Months whose following 1..31 is a day of the month ("April 23" -> "April twenty-third"). */
     private val MONTH_NAMES = setOf(
@@ -175,13 +237,32 @@ internal object SpeechTextNormalizer {
             }
         }
 
+        val emails = EmailText.findAll(input).associateBy { it.start }
+        val urls = UrlText.findAll(input).associateBy { it.start }
+
         var i = 0
         while (i < input.length) {
             val c = input[i]
+            // Checked before the other punctuation rules: a URL contains marks that would otherwise
+            // be separated from the adjacent letters or treated as sentence boundaries.
+            val url = urls[i]
+            // An email is an address too, but the URL rule above only sees the domain after the
+            // "@"; matching the whole address first reads the local part and the "@" as words.
+            val email = emails[i]
             // Checked before the letter-by-letter fallthrough: the native frontend ends a sentence
             // at every period, so a dotted abbreviation must be rewritten, not passed through.
             val abbreviation = if (c.isLetter()) matchAbbreviation(input, i) else null
             when {
+                email != null -> {
+                    appendExpanded(speakAddress(email.text), i, email.end - i)
+                    i = email.end
+                }
+
+                url != null -> {
+                    appendExpanded(speakAddress(url.text), i, url.end - i)
+                    i = url.end
+                }
+
                 abbreviation != null -> {
                     appendExpanded(abbreviation.spoken, i, abbreviation.length)
                     i += abbreviation.length
@@ -246,11 +327,21 @@ internal object SpeechTextNormalizer {
 
                 c == '$' && i + 1 < input.length && input[i + 1].isDigit() -> {
                     val end = numberEnd(input, i + 1)
-                    val words = speakNumber(input.substring(i + 1, end))
-                    val value = input.substring(i + 1, end).replace(",", "").toDoubleOrNull()
-                    val unit = if (value == 1.0) " dollar" else " dollars"
-                    appendExpanded(words + unit, i, end - i)
-                    i = end
+                    val numbers = input.substring(i + 1, end)
+                    val magnitude = currencyMagnitudeAt(input, end)
+                    val consumedEnd: Int
+                    val unit: String
+                    if (magnitude != null) {
+                        // "five hundred thousand dollars", "five million dollars".
+                        consumedEnd = magnitude.end
+                        unit = " ${magnitude.spoken} dollars"
+                    } else {
+                        consumedEnd = end
+                        val value = numbers.replace(",", "").toDoubleOrNull()
+                        unit = if (value == 1.0) " dollar" else " dollars"
+                    }
+                    appendExpanded(speakNumber(numbers) + unit, i, consumedEnd - i)
+                    i = consumedEnd
                 }
 
                 // "#3" is the number, not "number three": drop the mark and let the digit branch
@@ -317,6 +408,67 @@ internal object SpeechTextNormalizer {
         }
 
         return NormalizedSpeech(out.toString(), sources.toIntArray())
+    }
+
+    /**
+     * Reads a URL or email address the way Android's built-in TTS does: the scheme is spelled and
+     * the punctuation that carries meaning in an address is spoken (`https://example.com/a` becomes
+     * "h t t p s colon slash slash example dot com slash a", `admin@example.com` becomes
+     * "admin at example dot com"). Leaving the marks in place would let the native frontend drop
+     * slashes and split the address at its periods and colon.
+     */
+    private fun speakAddress(url: String): String {
+        val out = StringBuilder(url.length * 4)
+        var index = 0
+        when {
+            url.startsWith("https://", ignoreCase = true) -> {
+                appendUrlWord(out, "h t t p s")
+                index = "https".length
+            }
+            url.startsWith("http://", ignoreCase = true) -> {
+                appendUrlWord(out, "h t t p")
+                index = "http".length
+            }
+            url.startsWith("ftp://", ignoreCase = true) -> {
+                appendUrlWord(out, "f t p")
+                index = "ftp".length
+            }
+            url.startsWith("www.", ignoreCase = true) -> {
+                appendUrlWord(out, "w w w")
+                index = "www".length
+            }
+        }
+
+        while (index < url.length) {
+            val c = url[index]
+            when {
+                c.isLetter() -> {
+                    val start = index
+                    while (index < url.length && url[index].isLetter()) index++
+                    val word = url.substring(start, index)
+                    // The host prefix is the one label Android TTS spells instead of saying as a
+                    // word; "www" would otherwise be pronounced like a word by the G2P fallback.
+                    appendUrlWord(out, if (word.equals("www", ignoreCase = true)) "w w w" else word)
+                }
+                c in '0'..'9' -> {
+                    val start = index
+                    while (index < url.length && url[index] in '0'..'9') index++
+                    // A URL number is an identifier, not prose: read it digit by digit.
+                    appendUrlWord(out, speakDigits(url.substring(start, index)))
+                }
+                else -> {
+                    URL_SYMBOLS[c]?.let { appendUrlWord(out, it) }
+                    index++
+                }
+            }
+        }
+        return out.toString()
+    }
+
+    private fun appendUrlWord(out: StringBuilder, word: String) {
+        if (word.isEmpty()) return
+        if (out.isNotEmpty() && !out.last().isWhitespace()) out.append(' ')
+        out.append(word)
     }
 
     private fun isSentencePunctuation(c: Char): Boolean = c in ".!?;:…"
@@ -433,6 +585,37 @@ internal object SpeechTextNormalizer {
             else -> text[start]
         }
         return index to punctuation
+    }
+
+    /** A currency magnitude written after the amount, and the index just past it. */
+    private class CurrencyMagnitude(val end: Int, val spoken: String)
+
+    /**
+     * Matches the magnitude after a currency amount: `k`/`K` directly after the number (`$500k`),
+     * or a whole word after optional whitespace (`$5 million`, `$5million`). Only a complete word
+     * matches, so `$5 millionaire` keeps its ordinary reading. Returns `null` when the amount is
+     * written on its own.
+     */
+    private fun currencyMagnitudeAt(text: String, amountEnd: Int): CurrencyMagnitude? {
+        if (amountEnd < text.length &&
+            (text[amountEnd] == 'k' || text[amountEnd] == 'K') &&
+            isWordEnd(text, amountEnd + 1)
+        ) {
+            return CurrencyMagnitude(amountEnd + 1, "thousand")
+        }
+
+        var start = amountEnd
+        while (start < text.length && text[start].isWhitespace()) start++
+        for (magnitude in CURRENCY_MAGNITUDES) {
+            val end = start + magnitude.length
+            if (end <= text.length &&
+                text.regionMatches(start, magnitude, 0, magnitude.length, ignoreCase = true) &&
+                isWordEnd(text, end)
+            ) {
+                return CurrencyMagnitude(end, magnitude)
+            }
+        }
+        return null
     }
 
     /** Returns the index just past a number token (`1,234.5`), or [start] when there is none. */

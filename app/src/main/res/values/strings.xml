@@ -115,7 +115,7 @@
     <string name="settings_playback_read_alt_text">Read alt text</string>
     <string name="settings_playback_read_alt_text_desc">Read descriptions of images when available</string>
     <string name="settings_playback_shorten_hyperlinks">Shorten hyperlinks</string>
-    <string name="settings_playback_shorten_hyperlinks_desc">Read only the domain of links that don\'t have descriptive text</string>
+    <string name="settings_playback_shorten_hyperlinks_desc">Read only the domain of links and URLs</string>
 
     <!-- Voices Settings -->
     <string name="settings_voices_engine_selection">Engine selection</string>

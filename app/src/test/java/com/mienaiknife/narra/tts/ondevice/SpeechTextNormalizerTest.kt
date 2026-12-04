@@ -25,6 +25,16 @@ class SpeechTextNormalizerTest {
     private fun normalized(input: String): String = SpeechTextNormalizer.normalize(input).text
 
     @Test
+    fun `slices keep the original paragraph offsets`() {
+        val speech = SpeechTextNormalizer.normalize("April 23")
+        assertEquals("April twenty-third", speech.text)
+
+        val slice = speech.slice(6..17)
+        assertEquals("twenty-third", slice.text)
+        assertEquals(6..7, slice.sourceRange(0, slice.text.length))
+    }
+
+    @Test
     fun `plain prose is unchanged`() {
         val text = "Mei or, the Models Engineering Index calculates language models' performance."
         assertEquals(text, normalized(text))
@@ -68,6 +78,22 @@ class SpeechTextNormalizerTest {
         assertEquals("one dollar", normalized("$1"))
         assertEquals("two point five dollars", normalized("$2.50"))
         assertEquals("twelve percent", normalized("12%"))
+    }
+
+    @Test
+    fun `currency magnitudes read as thousands millions and billions of dollars`() {
+        assertEquals("five hundred thousand dollars", normalized("$500k"))
+        assertEquals("five hundred thousand dollars", normalized("$500K"))
+        assertEquals("one thousand dollars", normalized("$1k"))
+        assertEquals("one point five thousand dollars", normalized("$1.5k"))
+        assertEquals("five thousand dollars", normalized("$5 thousand"))
+        assertEquals("two million dollars", normalized("$2 million"))
+        assertEquals("one million dollars", normalized("$1million"))
+        assertEquals("two point five million dollars", normalized("$2.5 million"))
+        assertEquals("two billion dollars", normalized("$2 billion"))
+        assertEquals("one trillion dollars", normalized("$1 trillion"))
+        // A magnitude no longer leaves a stray word behind the amount.
+        assertEquals("one million dollars in sales.", normalized("$1 million in sales."))
     }
 
     @Test
@@ -279,6 +305,85 @@ class SpeechTextNormalizerTest {
     }
 
     @Test
+    fun `urls speak their punctuation instead of dropping it`() {
+        assertEquals(
+            "h t t p s colon slash slash example dot com slash path",
+            normalized("https://example.com/path"),
+        )
+        assertEquals(
+            "h t t p colon slash slash w w w dot example dot com",
+            normalized("http://www.example.com"),
+        )
+        assertEquals("w w w dot example dot com", normalized("www.example.com"))
+        assertEquals("example dot com slash path", normalized("example.com/path"))
+    }
+
+    @Test
+    fun `url queries and fragments keep their separators`() {
+        assertEquals(
+            "h t t p s colon slash slash example dot com slash search question mark q equals tts " +
+                "and lang equals en",
+            normalized("https://example.com/search?q=tts&lang=en"),
+        )
+        assertEquals(
+            "example dot com slash docs hash install",
+            normalized("example.com/docs#install"),
+        )
+        assertEquals(
+            "example dot com question mark q equals one",
+            normalized("example.com?q=1"),
+        )
+    }
+
+    @Test
+    fun `sentence punctuation is not swallowed by a url`() {
+        assertEquals(
+            "Visit h t t p s colon slash slash example dot com.",
+            normalized("Visit https://example.com."),
+        )
+        assertEquals(
+            "( see example dot com )",
+            normalized("(see example.com)"),
+        )
+    }
+
+    @Test
+    fun `email addresses are read as words`() {
+        assertEquals("admin at example dot com", normalized("admin@example.com"))
+        assertEquals("first dot last at example dot co dot uk", normalized("first.last@example.co.uk"))
+        assertEquals(
+            "Write to admin at example dot com.",
+            normalized("Write to admin@example.com."),
+        )
+        assertEquals(
+            "admin at example dot com, then wait.",
+            normalized("admin@example.com, then wait."),
+        )
+    }
+
+    @Test
+    fun `email source mapping stays inside the original text`() {
+        val original = "Mail admin@example.com now."
+        val speech = SpeechTextNormalizer.normalize(original)
+
+        assertEquals("Mail admin at example dot com now.", speech.text)
+        for (index in speech.text.indices) {
+            assertTrue(speech.sourceIndexAt(index) in original.indices)
+        }
+    }
+
+    @Test
+    fun `url source mapping stays inside the original text`() {
+        val original = "See https://example.com/path for details."
+        val speech = SpeechTextNormalizer.normalize(original)
+
+        assertTrue(speech.text.startsWith("See h t t p s colon slash slash"))
+        for (index in speech.text.indices) {
+            assertTrue(speech.sourceIndexAt(index) in 0 until original.length)
+        }
+    }
+
+    @Test
     fun `four digit years read as years`() {
         assertEquals("nineteen sixty-eight", normalized("1968"))
         assertEquals("two thousand two", normalized("2002"))
@@ -325,6 +430,7 @@ class SpeechTextNormalizerTest {
             "(NRP) and #3 and C++ and a/b",
             "April 23, 1968 and the 2010s and 1990s",
             "$1,968 and 1,968 and 1968% and 1968.5 and 1968px",
+            "$500k and $2 million and $1.5 billion",
             "f(x) = [x] + {y} | z ~ w ^ v * u @ t",
             "orthography (spelling), punctuation",
             "Rock & Roll, AT&T, #hashtag, and/or",
