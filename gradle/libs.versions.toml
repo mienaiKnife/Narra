@@ -24,7 +24,9 @@ espressoCore = "3.7.0"
 lifecycleRuntimeKtx = "2.10.0"
 lifecycleViewmodelCompose = "2.10.0"
 activityCompose = "1.13.0"
-kotlin = "2.5.0"
+# Hilt 2.61's bundled kotlin-metadata-jvm reads metadata only up to Kotlin 2.4.0. Stay on 2.4.x
+# until Dagger supports 2.5 metadata; see docs/CONTRIBUTING.md#dependency-updates.
+kotlin = "2.4.21"
 kotlinxSerialization = "1.13.0"
 composeBom = "2026.12.00"
 navigationCompose = "2.10.2"
