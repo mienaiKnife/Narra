@@ -122,7 +122,7 @@ class LexiconPatcherTest {
 
         assertTrue("base line must be kept", baseIndex >= 0)
         assertTrue("override must follow the base line", overrideIndex > baseIndex)
-        // The native 2.0.2 loader keeps the last duplicate key, so the appended line wins.
+        // The native 2.0.4 loader keeps the last duplicate key, so the appended line wins.
         assertEquals(lines.lastIndex, overrideIndex)
         assertEquals(2, lines.count { it.substringBefore("||").trim().lowercase(Locale.ROOT) == "her" })
         assertTrue("base lexicon must be untouched", base.readText().contains("Her || h ɜː"))

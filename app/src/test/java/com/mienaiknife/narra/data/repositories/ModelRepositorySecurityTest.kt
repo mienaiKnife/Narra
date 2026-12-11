@@ -144,7 +144,7 @@ class ModelRepositorySecurityTest {
         assertTrue("the base line must be kept", lines.contains(baseLine))
         assertTrue("the user line must follow the base line", lines.indexOf(overriddenHello) > lines.indexOf(baseLine))
         assertTrue("a user word absent from the base must be appended", lines.contains(newWord))
-        // Sherpa-ONNX 2.0.2 keeps the last duplicate key, so appended user entries win.
+        // Sherpa-ONNX 2.0.4 keeps the last duplicate key, so appended user entries win.
         assertEquals(newWord, lines.last())
         assertTrue(
             "the revision must be recorded in the marker",

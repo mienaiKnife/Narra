@@ -35,7 +35,7 @@ import java.util.Locale
  * stale version/revision and a truncated file.
  *
  * User overrides are written last, after both the base lines and the built-in supplement. The
- * Sherpa-ONNX 2.0.2 parsers (`ParseLexiconFile` and `lexicon_[key] = ...` in
+ * Sherpa-ONNX 2.0.4 parsers (`ParseLexiconFile` and `lexicon_[key] = ...` in
  * `offline-tts-vits-impl.h` and the matcha/kokoro/kitten/zipvoice variants) keep the last duplicate
  * key, so an appended override wins over the base and the supplement without rewriting either.
  */

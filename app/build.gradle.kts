@@ -271,7 +271,7 @@ dependencies {
         exclude(group = "net.sf.kxml", module = "kxml2")
     }
     // 2.x is published as the Android AAR module `com.github.k2-fsa.sherpa-onnx:sherpa-onnx`
-    // (tag `v2.0.2`). The aggregator `com.github.k2-fsa:sherpa-onnx` is avoided: its POM pulls in
+    // (tag `v2.0.4`). The aggregator `com.github.k2-fsa:sherpa-onnx` is avoided: its POM pulls in
     // the desktop JVM API plus six desktop native bundles. 2.x ignores the espeak-ng `dataDir`, so
     // ModelRepository/ensureLexiconAvailable supplies a lexicon instead; see docs/TTS_ENGINES.md.
     implementation(libs.sherpa.onnx)
@@ -325,7 +325,7 @@ tasks.register("checkSherpaUpdate") {
     group = "help"
     description = "Checks if there is a newer version of Sherpa-ONNX available on GitHub."
     doLast {
-        // JitPack publishes some releases under a tag-prefixed coordinate (`v2.0.2`), so normalise
+        // JitPack publishes some releases under a tag-prefixed coordinate (`v2.0.4`), so normalise
         // before comparing against the GitHub tag name.
         val currentVersion = libs.versions.sherpaOnnx.get()
         val currentComparable = currentVersion.removePrefix("v")

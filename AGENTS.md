@@ -64,7 +64,7 @@ changing the relevant area.
   (`TtsState.Error`), never play silence. See
   [docs/TTS_ENGINES.md](docs/TTS_ENGINES.md#known-issue-dropped-out-of-vocabulary-words-sherpa-onnx-2x).
 - **Sherpa-ONNX word highlighting**: native timestamps exist in the C++ core (v1.13.4+) but are not
-  exposed in the Java/JNI bindings as of v2.0.2, so `SherpaTtsEngine` times words with the Kaldi
+  exposed in the Java/JNI bindings as of v2.0.4, so `SherpaTtsEngine` times words with the Kaldi
   HMM/GMM `ForcedAligner` (audio + transcript → word intervals) on each per-sentence `generate`
   output. Its model package (`english-mfa-v3.1.0`, CC BY 4.0) is a `ModelRepository`-managed runtime
   download (`ensureForcedAlignerAvailable`, `files/tts_models/forced_aligners/<language>/`), never

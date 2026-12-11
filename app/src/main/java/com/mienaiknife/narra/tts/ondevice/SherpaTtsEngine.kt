@@ -1354,7 +1354,7 @@ class SherpaTtsEngine @Inject constructor(
     }
 
     // NOTE: The ONNX models still do not expose native word timestamps through `GeneratedAudio`
-    // (samples and sampleRate only, as of v2.0.2). Word highlighting therefore uses Sherpa's
+    // (samples and sampleRate only, as of v2.0.4). Word highlighting therefore uses Sherpa's
     // `ForcedAligner` on each synthesized sentence, with `estimateWordBoundaries` as the fallback
     // while the aligner package is being downloaded or when an utterance cannot be aligned.
     override fun release() {
