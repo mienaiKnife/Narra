@@ -239,6 +239,9 @@ class ArticleRepositoryImpl @Inject constructor(
                 content = remoteArticle.content,
                 imageUrl = remoteArticle.imageUrl ?: existingArticle?.imageUrl,
                 localImageUrl = localImageUrl ?: existingArticle?.localImageUrl,
+                // This path fetched the whole page and ran the same extractor, so a missing image
+                // here is definitive: feed refresh must not fetch the page again.
+                imageLookupAttempted = true,
                 url = url,
                 feedUrl = remoteArticle.feedUrl ?: existingArticle?.feedUrl,
                 progress = if ((existingArticle?.progress ?: 0f) >= 1f) 0f else (existingArticle?.progress ?: 0f),

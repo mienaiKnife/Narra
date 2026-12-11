@@ -216,6 +216,20 @@ object DatabaseModule {
             }
         }
 
+    /**
+     * Tracks whether the article page was already fetched in search of a preview image. Existing
+     * rows default to `false`, so the first refresh after upgrading gives their missing thumbnails
+     * one lookup (bounded per refresh) instead of leaving them blank forever.
+     */
+    val migration20to21 =
+        object : Migration(20, 21) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `articles` ADD COLUMN `imageLookupAttempted` INTEGER NOT NULL DEFAULT 0",
+                )
+            }
+        }
+
     @Provides
     @Singleton
     fun provideAppDatabase(
@@ -227,7 +241,7 @@ object DatabaseModule {
             AppDatabase::class.java,
             AppDatabase.DATABASE_NAME,
         ).openHelperFactory(PreparingOpenHelperFactory(securityManager))
-        .addMigrations(migration16to17, migration17to18, migration18to19, migration19to20)
+        .addMigrations(migration16to17, migration17to18, migration18to19, migration19to20, migration20to21)
         // Schemas before 16 were never released and their Room schemas were not exported, so no
         // faithful migration path exists. Rather than crashing on `IllegalStateException`, wipe
         // and recreate the database for those legacy development installs. Real migrations must

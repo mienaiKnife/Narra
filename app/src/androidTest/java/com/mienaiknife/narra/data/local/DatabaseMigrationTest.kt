@@ -223,6 +223,30 @@ class DatabaseMigrationTest {
 
     @Test
     @Throws(IOException::class)
+    fun migrate20To21() {
+        helper.createDatabase(TEST_DB, 20).apply {
+            execSQL(
+                "INSERT INTO articles (id, title, source, progress, currentParagraphIndex, currentWordOffset, " +
+                    "isFavorite, isFromFeed, isInInbox, isInQueue, queueOrder, createdAt, sortTimestamp) " +
+                    "VALUES ('1', 'Test Article', 'Test Source', 0.0, 0, 0, 0, 1, 1, 0, 0, 100, 100)",
+            )
+            close()
+        }
+
+        helper.runMigrationsAndValidate(TEST_DB, 21, true, DatabaseModule.migration20to21).apply {
+            val cursor = query("SELECT imageLookupAttempted FROM articles WHERE id = '1'")
+            assertTrue("Article row should survive the migration", cursor.moveToFirst())
+            assertEquals(
+                "Existing articles must default to an unattempted image lookup",
+                0,
+                cursor.getInt(0),
+            )
+            cursor.close()
+        }
+    }
+
+    @Test
+    @Throws(IOException::class)
     fun migrate16To19() {
         helper.createDatabase(TEST_DB, 16).apply {
             execSQL(

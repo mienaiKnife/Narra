@@ -17,6 +17,7 @@ package com.mienaiknife.narra.data.remote
 
 import com.mienaiknife.narra.data.NetworkConstants
 import com.mienaiknife.narra.data.local.entities.FeedEntity
+import com.mienaiknife.narra.data.parsing.ArticleMetadataExtractor
 import com.mienaiknife.narra.domain.NarraError
 import com.mienaiknife.narra.domain.models.Article
 import com.mienaiknife.narra.ui.utils.UrlUtils
@@ -36,6 +37,15 @@ constructor(
     private val rssParser: RssParser,
     private val okHttpClient: OkHttpClient,
 ) : RemoteFeedDataSource {
+    private companion object {
+        /**
+         * How much of an article page is read when only its metadata is needed. Preview images
+         * live in `<head>` or the first JSON-LD block, so this covers normal pages while never
+         * downloading a huge article just to find a thumbnail.
+         */
+        const val METADATA_PREFIX_BYTES = 512L * 1024
+    }
+
     override suspend fun fetchFeedMetadata(url: String): Result<FeedEntity> {
         if (!UrlUtils.isPublicUrl(url)) {
             return Result.failure(NarraError.Network.NoConnection())
@@ -153,11 +163,13 @@ constructor(
                 channel.items.mapNotNull { item ->
                     val url = item.link ?: return@mapNotNull null
 
-                    // Aggressive image extraction
+                    // Aggressive image extraction. rssparser already covers media:thumbnail,
+                    // media:content, enclosures and the first <img> in the item body; the extra
+                    // pass resolves relative <img> URLs against the article link.
                     val imageUrl =
-                        item.image
-                            ?: extractImageFromHtml(item.description)
-                            ?: extractImageFromHtml(item.content)
+                        item.image?.takeIf(UrlUtils::isPublicUrl)
+                            ?: extractImageFromHtml(item.description, url)
+                            ?: extractImageFromHtml(item.content, url)
 
                     Article(
                         id = UUID.randomUUID().toString(),
@@ -179,6 +191,35 @@ constructor(
         }
     }
 
+    override suspend fun fetchArticleImageUrl(url: String): Result<String?> {
+        // A feed can carry links to private hosts; never fetch those (SSRF protection).
+        if (!UrlUtils.isPublicUrl(url)) {
+            return Result.success(null)
+        }
+
+        return try {
+            okHttpClient.newCall(pageRequest(url)).execute().use { response ->
+                // Most 4xx responses are definitive (gone, private, blocked); retrying them on
+                // every refresh would only hammer the site. Timeouts and rate limits are not.
+                if (response.code in 400..499 && response.code != 408 && response.code != 429) {
+                    return Result.success(null)
+                }
+                if (!response.isSuccessful) {
+                    return Result.failure(NarraError.Network.ServerError(response.code, response.message))
+                }
+
+                // peekBody reads at most this many bytes from the body and then stops, so a large
+                // article is not downloaded just to reach its metadata.
+                val html = response.peekBody(METADATA_PREFIX_BYTES).string()
+                val doc = Jsoup.parse(html, url)
+                Result.success(ArticleMetadataExtractor.extract(doc).imageUrl)
+            }
+        } catch (e: Exception) {
+            // Transient: leave the article unmarked so a later refresh can retry.
+            Result.failure(NarraError.Unknown(e))
+        }
+    }
+
     /**
      * Fetches [url] through the app's singleton [OkHttpClient] so this data source shares its
      * connection pool, timeouts and headers with the rest of the app instead of building a second
@@ -186,13 +227,7 @@ constructor(
      * metadata available".
      */
     private fun fetchDocument(url: String): Document? = try {
-        val request =
-            Request
-                .Builder()
-                .url(url)
-                .header("User-Agent", NetworkConstants.BROWSER_USER_AGENT)
-                .build()
-        okHttpClient.newCall(request).execute().use { response ->
+        okHttpClient.newCall(pageRequest(url)).execute().use { response ->
             if (response.isSuccessful) Jsoup.parse(response.body.string(), url) else null
         }
     } catch (_: Exception) {
@@ -200,29 +235,35 @@ constructor(
         null
     }
 
-    private fun extractImageFromHtml(html: String?): String? {
+    /**
+     * The browser-like GET used for page metadata. Some sites reject requests without a Referer,
+     * so the article's own origin is sent; it reveals nothing beyond the fact that one of the
+     * site's pages is being read.
+     */
+    private fun pageRequest(url: String): Request = Request
+        .Builder()
+        .url(url)
+        .header("User-Agent", NetworkConstants.BROWSER_USER_AGENT)
+        .apply { UrlUtils.originOf(url)?.let { header("Referer", it) } }
+        .build()
+
+    private fun extractImageFromHtml(
+        html: String?,
+        baseUrl: String,
+    ): String? {
         if (html.isNullOrBlank()) return null
         return try {
-            val doc = Jsoup.parse(html)
-            val img = doc.select("img").firstOrNull()
-            if (img == null) {
-                return null
-            }
-
-            val absSrc = img.attr("abs:src")
-            val src = img.attr("src")
-            val dataSrc = img.attr("data-src")
+            // The base URI makes `abs:src` resolve relative image paths instead of dropping them.
+            val doc = Jsoup.parse(html, baseUrl)
+            val img = doc.select("img").firstOrNull() ?: return null
 
             val imageUrl =
-                absSrc.takeIf { it.isNotBlank() }
-                    ?: src.takeIf { it.isNotBlank() }
-                    ?: dataSrc.takeIf { it.isNotBlank() }
+                img.attr("abs:src").takeIf { it.isNotBlank() }
+                    ?: img.attr("src").takeIf { it.isNotBlank() }
+                    ?: img.attr("data-src").takeIf { it.isNotBlank() }
+                    ?: return null
 
-            if (imageUrl == null) {
-                return null
-            }
-
-            imageUrl.takeIf { UrlUtils.isPublicUrl(imageUrl) }
+            imageUrl.takeIf { UrlUtils.isPublicUrl(it) }
         } catch (e: Exception) {
             android.util.Log.e("RemoteFeedDataSource", "Failed to extract image from HTML", e)
             null

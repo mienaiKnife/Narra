@@ -53,6 +53,16 @@ class FeedRepositoryImpl @Inject constructor(
 
     private companion object {
         const val MAX_CONCURRENT_IMAGE_DOWNLOADS = 4
+
+        /**
+         * Article pages fetched to find a preview image during one refresh, shared across feeds.
+         * Each is much heavier than an image download, so this stays deliberately small; items
+         * that miss the budget are picked up by a later refresh.
+         */
+        const val MAX_IMAGE_LOOKUPS_PER_REFRESH = 5
+
+        /** Full page requests are heavy, so only a couple run at once. */
+        const val MAX_CONCURRENT_IMAGE_LOOKUPS = 2
     }
 
     override fun getAllFeeds(): Flow<List<FeedEntity>> = feedDao.getAllFeeds()
@@ -84,6 +94,7 @@ class FeedRepositoryImpl @Inject constructor(
 
         val feeds = feedDao.getAllFeeds().first()
         val failedFeeds = mutableListOf<NarraError.PartialRefresh.FeedFailure>()
+        val imageLookupBudget = ImageLookupBudget(MAX_IMAGE_LOOKUPS_PER_REFRESH)
 
         for (feed in feeds) {
             val failure = NarraError.PartialRefresh.FeedFailure(
@@ -93,7 +104,7 @@ class FeedRepositoryImpl @Inject constructor(
             remoteFeedDataSource.fetchArticles(feed).fold(
                 onSuccess = { result ->
                     try {
-                        processFeed(feed, result)
+                        processFeed(feed, result, imageLookupBudget)
                         feedDao.clearRefreshError(feed.url)
                     } catch (e: CancellationException) {
                         throw e
@@ -124,6 +135,7 @@ class FeedRepositoryImpl @Inject constructor(
     private suspend fun processFeed(
         feed: FeedEntity,
         result: RemoteFeedDataSource.FetchArticlesResult,
+        imageLookupBudget: ImageLookupBudget,
     ) {
         val updatedTitle = result.feedTitle
         if (updatedTitle != null && updatedTitle != feed.title && !UrlUtils.isUrlOrDomainLike(updatedTitle)) {
@@ -146,12 +158,26 @@ class FeedRepositoryImpl @Inject constructor(
                 articleDao.getArticlesByUrls(urls).associateBy { it.url }
             }
 
+        // Some feeds (Knight First Amendment Institute, for one) publish only a title and link.
+        // When the item carries no image, read the article page prefix once to find its social
+        // preview image. The lookup is budgeted so a large first import cannot become dozens of
+        // page requests.
+        val lookup =
+            enrichMissingThumbnails(
+                articles = sortedArticles,
+                existingByUrl = existingByUrl,
+                isFirstImport = isFirstImport,
+                inboxLimit = inboxLimit,
+                budget = imageLookupBudget,
+            )
+        val articles = lookup.articles
+
         // Only fetch thumbnails for articles that can actually be shown. Articles past the initial
         // limit are stored without a thumbnail (and never enter the Inbox or Queue), so downloading
         // their images would be wasted network and storage. Repeats of a URL are fetched once.
         val seenImageUrls = mutableSetOf<String?>()
         val articlesNeedingImages = mutableListOf<Article>()
-        for ((index, article) in sortedArticles.withIndex()) {
+        for ((index, article) in articles.withIndex()) {
             if (!seenImageUrls.add(article.url)) continue
             if (isFirstImport && index >= inboxLimit) continue
             articlesNeedingImages += article
@@ -160,13 +186,14 @@ class FeedRepositoryImpl @Inject constructor(
         val localImages = downloadFeedImages(articlesNeedingImages, existingByUrl)
 
         val seenUrls = mutableSetOf<String?>()
-        for ((index, article) in sortedArticles.withIndex()) {
+        for ((index, article) in articles.withIndex()) {
             // Feeds can repeat a link (e.g. multiple categories); process each URL once so it is
             // neither re-inserted nor notified twice within a single refresh.
             if (!seenUrls.add(article.url)) continue
 
             val existing = existingByUrl[article.url]
             val downloadedImage = localImages[article.id]
+            val lookupAttempted = article.url != null && article.url in lookup.attemptedUrls
             when {
                 existing == null -> {
                     val isOldOnFirstImport = isFirstImport && index >= inboxLimit
@@ -178,6 +205,7 @@ class FeedRepositoryImpl @Inject constructor(
                             content = null,
                             imageUrl = article.imageUrl,
                             localImageUrl = downloadedImage,
+                            imageLookupAttempted = lookupAttempted,
                             url = article.url,
                             feedUrl = feed.url,
                             publishedAt = article.publishedAt,
@@ -202,16 +230,112 @@ class FeedRepositoryImpl @Inject constructor(
                             isFromFeed = true,
                             feedUrl = feed.url,
                             source = updatedTitle ?: existing.source,
+                            imageUrl = article.imageUrl ?: existing.imageUrl,
                             localImageUrl = existing.localImageUrl ?: downloadedImage,
+                            imageLookupAttempted = existing.imageLookupAttempted || lookupAttempted,
                         ),
+                    )
+                }
+                article.imageUrl != null && article.imageUrl != existing.imageUrl -> {
+                    articleDao.updateArticleImage(
+                        id = existing.id,
+                        imageUrl = article.imageUrl,
+                        localImageUrl = downloadedImage,
                     )
                 }
                 existing.localImageUrl == null && downloadedImage != null -> {
                     articleDao.updateLocalImageUrl(existing.id, downloadedImage)
                 }
+                lookupAttempted && !existing.imageLookupAttempted -> {
+                    articleDao.markImageLookupAttempted(existing.id)
+                }
             }
         }
     }
+
+    /**
+     * Fills in preview images the feed itself did not provide by reading each missing article's
+     * page metadata. Only unique URLs inside the inbox window are considered, and [budget] limits
+     * how many pages one refresh may fetch. A successful lookup with no image is remembered via
+     * [ArticleEntity.imageLookupAttempted]; a failed request is not, so it can be retried later.
+     */
+    private suspend fun enrichMissingThumbnails(
+        articles: List<Article>,
+        existingByUrl: Map<String?, ArticleEntity>,
+        isFirstImport: Boolean,
+        inboxLimit: Int,
+        budget: ImageLookupBudget,
+    ): ThumbnailLookupResult {
+        val candidates = linkedMapOf<String, Article>()
+        for ((index, article) in articles.withIndex()) {
+            if (isFirstImport && index >= inboxLimit) continue
+            val url = article.url ?: continue
+            if (!article.imageUrl.isNullOrBlank()) continue
+            if (!UrlUtils.isPublicUrl(url)) continue
+            if (candidates.containsKey(url)) continue
+            val existing = existingByUrl[url]
+            if (existing?.imageUrl != null || existing?.imageLookupAttempted == true) continue
+            candidates[url] = article
+        }
+        if (candidates.isEmpty()) return ThumbnailLookupResult(articles, emptySet())
+
+        // The budget is spent in feed order (newest first) and shared across feeds.
+        val selected = candidates.keys.filter { budget.tryConsume() }
+        if (selected.isEmpty()) return ThumbnailLookupResult(articles, emptySet())
+
+        val results =
+            coroutineScope {
+                val semaphore = Semaphore(MAX_CONCURRENT_IMAGE_LOOKUPS)
+                selected
+                    .map { url ->
+                        async(Dispatchers.IO) {
+                            semaphore.withPermit {
+                                url to remoteFeedDataSource.fetchArticleImageUrl(url)
+                            }
+                        }
+                    }.awaitAll()
+            }
+
+        val imageByUrl = mutableMapOf<String, String>()
+        val attemptedUrls = mutableSetOf<String>()
+        for ((url, lookupResult) in results) {
+            lookupResult.fold(
+                onSuccess = { imageUrl ->
+                    // The page was reached, so "no image" is definitive and must not retry.
+                    attemptedUrls += url
+                    if (!imageUrl.isNullOrBlank()) imageByUrl[url] = imageUrl
+                },
+                onFailure = {
+                    // Transient (offline, timeout, 5xx): leave it unmarked for a later refresh.
+                },
+            )
+        }
+        if (imageByUrl.isEmpty() && attemptedUrls.isEmpty()) {
+            return ThumbnailLookupResult(articles, emptySet())
+        }
+
+        val enriched =
+            articles.map { article ->
+                val imageUrl = article.url?.let(imageByUrl::get)
+                if (imageUrl == null) article else article.copy(imageUrl = imageUrl)
+            }
+        return ThumbnailLookupResult(enriched, attemptedUrls)
+    }
+
+    /** Caps how many article pages one refresh may fetch for preview images. */
+    private class ImageLookupBudget(private var remaining: Int) {
+        fun tryConsume(): Boolean {
+            if (remaining <= 0) return false
+            remaining--
+            return true
+        }
+    }
+
+    private data class ThumbnailLookupResult(
+        val articles: List<Article>,
+        /** URLs whose page was fetched successfully, whether or not it had an image. */
+        val attemptedUrls: Set<String>,
+    )
 
     private suspend fun downloadFeedImages(
         articles: List<Article>,

@@ -42,6 +42,36 @@ All sources are eventually mapped to the `Article` domain model, which tracks th
 - **Logic**: Uses a **Readability** port to extract the "clean" article text from a URL.
 - **Normalization**: Persists the source URL so the content can be refreshed.
 
+## Preview Thumbnails
+
+RSS/Atom items often carry their own image (`media:thumbnail`, `media:content`, an image
+enclosure, or a first `<img>` in the description), and that image is used directly. Some feeds
+publish only a title and link, so the item would otherwise show the feed's generic image until the
+article is enqueued and its content is fetched.
+
+To fill that gap, feed refresh looks at inbox items that have no image of their own and have not
+been checked before, and reads the article page's prefix (at most 512 KB, `response.peekBody`) for
+metadata. `ArticleMetadataExtractor` in `data/parsing` resolves it in the same order as the full
+web-article fetch:
+
+1. JSON-LD `image` / `thumbnailUrl` (plain string, array, or `ImageObject` with `url`/`contentUrl`).
+2. `og:image:secure_url`, `og:image`, `twitter:image`, `og:image:url`.
+3. `link[rel=image_src]`.
+
+Relative values are resolved against the page URL, and only public URLs are kept. Found images are
+downloaded and downscaled by `ImageDataSource` exactly like feed-provided ones.
+
+The lookup is deliberately bounded:
+
+- It runs during the normal refresh, sharing the refresh's network policy (including the WiFi-only
+  setting).
+- At most five pages are fetched per refresh, two at a time; items that miss the budget are picked
+  up by a later refresh.
+- `ArticleEntity.imageLookupAttempted` records a page that was reached (with or without an image) so a
+  feed that never publishes one is not scraped on every refresh. A transient failure is not
+  recorded and is retried later.
+- Non-public links are never requested, mirroring the SSRF guard used for article downloads.
+
 ## UI Integration: `RichText.toAnnotatedString`
 
 For the Reader UI, Narra maps the domain `RichText` to a Compose `AnnotatedString` (`ui.utils.RichTextUi.kt`). This ensures that links are clickable and styles (bold, italic) are preserved while the TTS is speaking.

@@ -48,6 +48,13 @@ data class ArticleEntity(
     val content: String?,
     val imageUrl: String? = null,
     val localImageUrl: String? = null,
+
+    /**
+     * True once the article page was fetched to look for a preview image. Feeds that never publish
+     * an image would otherwise be scraped again on every refresh; a transient failure leaves this
+     * false so the next refresh can retry.
+     */
+    val imageLookupAttempted: Boolean = false,
     val url: String? = null,
     val progress: Float = 0f,
     val currentParagraphIndex: Int = 0,

@@ -117,6 +117,25 @@ interface ArticleDao {
         localImageUrl: String,
     )
 
+    /**
+     * Stores a preview image discovered on the article page. The optional local copy is left
+     * untouched when the download failed, so Coil still has the remote URL to render.
+     */
+    @Query(
+        "UPDATE articles SET imageUrl = :imageUrl, " +
+            "localImageUrl = COALESCE(:localImageUrl, localImageUrl), " +
+            "imageLookupAttempted = 1 WHERE id = :id",
+    )
+    suspend fun updateArticleImage(
+        id: String,
+        imageUrl: String,
+        localImageUrl: String?,
+    )
+
+    /** Records a definitive "no image on the page" result so it is not fetched on every refresh. */
+    @Query("UPDATE articles SET imageLookupAttempted = 1 WHERE id = :id")
+    suspend fun markImageLookupAttempted(id: String)
+
     @Query("SELECT COALESCE(MAX(queueOrder), -1) + 1 FROM articles WHERE isInQueue = 1")
     suspend fun getNextQueueOrder(): Int
 

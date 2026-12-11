@@ -30,6 +30,16 @@ interface RemoteFeedDataSource {
      */
     suspend fun fetchArticles(feed: FeedEntity): Result<FetchArticlesResult>
 
+    /**
+     * Reads only the article page's prefix and returns its preview image, if any.
+     *
+     * A successful `null` means the page was reached or definitively rejected the request
+     * (404/410, blocked, rate-limited only after a real answer), so callers can stop retrying. A
+     * failure means the request did not complete (network error, 5xx, 408, 429) and a later
+     * refresh may try again.
+     */
+    suspend fun fetchArticleImageUrl(url: String): Result<String?>
+
     data class FetchArticlesResult(
         val articles: List<Article>,
         val feedTitle: String?,

@@ -33,6 +33,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.mockito.kotlin.any
+import org.mockito.kotlin.argumentCaptor
+import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
@@ -43,7 +45,10 @@ import org.mockito.kotlin.whenever
 class FeedRepositoryImplTest {
     private val feedDao: FeedDao = mock()
     private val articleDao: ArticleDao = mock()
-    private val remoteFeedDataSource: RemoteFeedDataSource = mock()
+    private val remoteFeedDataSource: RemoteFeedDataSource = mock {
+        // By default a page lookup succeeds with no image; individual tests override this.
+        on { fetchArticleImageUrl(any()) } doReturn Result.success(null)
+    }
     private val imageDataSource: ImageDataSource = mock()
     private val networkMonitor: NetworkMonitor = mock()
     private val downloadSettingsManager: DownloadSettingsManager = mock()
@@ -274,6 +279,198 @@ class FeedRepositoryImplTest {
 
         verify(imageDataSource, times(1)).downloadAndSaveImage(eq(shared), any())
         verify(articleDao, times(2)).insertArticle(any())
+    }
+
+    @Test
+    fun `refreshFeeds fills a missing article image from the article page`() = runTest {
+        val feed = FeedEntity(url = "feed", title = "Feed")
+        whenever(feedDao.getAllFeeds()).thenReturn(flowOf(listOf(feed)))
+        whenever(remoteFeedDataSource.fetchArticles(feed)).thenReturn(
+            Result.success(RemoteFeedDataSource.FetchArticlesResult(articles = listOf(article("a1", "https://example.com/u1")), feedTitle = "Feed")),
+        )
+        whenever(downloadSettingsManager.inboxInitialLimit).thenReturn(flowOf("5"))
+        whenever(articleDao.getArticleCountByFeedUrl("feed")).thenReturn(1)
+        whenever(articleDao.getArticlesByUrls(any())).thenReturn(emptyList())
+        whenever(remoteFeedDataSource.fetchArticleImageUrl("https://example.com/u1"))
+            .thenReturn(Result.success("https://cdn.example.com/cover.jpg"))
+        whenever(imageDataSource.downloadAndSaveImage(any(), any())).thenReturn("/images/cover.webp")
+
+        repository.refreshFeeds()
+
+        val captor = argumentCaptor<ArticleEntity>()
+        verify(articleDao).insertArticle(captor.capture())
+        assertEquals("https://cdn.example.com/cover.jpg", captor.firstValue.imageUrl)
+        assertEquals("/images/cover.webp", captor.firstValue.localImageUrl)
+        assertTrue("A successful page lookup must be recorded", captor.firstValue.imageLookupAttempted)
+    }
+
+    @Test
+    fun `refreshFeeds does not fetch a page image when the feed provides one`() = runTest {
+        val feed = FeedEntity(url = "feed", title = "Feed")
+        val withImage = article("a1", "https://example.com/u1").copy(imageUrl = "https://example.com/feed.jpg")
+        whenever(feedDao.getAllFeeds()).thenReturn(flowOf(listOf(feed)))
+        whenever(remoteFeedDataSource.fetchArticles(feed)).thenReturn(
+            Result.success(RemoteFeedDataSource.FetchArticlesResult(articles = listOf(withImage), feedTitle = "Feed")),
+        )
+        whenever(downloadSettingsManager.inboxInitialLimit).thenReturn(flowOf("5"))
+        whenever(articleDao.getArticleCountByFeedUrl("feed")).thenReturn(1)
+        whenever(articleDao.getArticlesByUrls(any())).thenReturn(emptyList())
+        whenever(imageDataSource.downloadAndSaveImage(any(), any())).thenReturn("/images/feed.webp")
+
+        repository.refreshFeeds()
+
+        verify(remoteFeedDataSource, never()).fetchArticleImageUrl(any())
+    }
+
+    @Test
+    fun `refreshFeeds caps page image lookups per refresh`() = runTest {
+        val feed = FeedEntity(url = "feed", title = "Feed")
+        val articles = (1..7).map { index -> article("a$index", "https://example.com/u$index") }
+        whenever(feedDao.getAllFeeds()).thenReturn(flowOf(listOf(feed)))
+        whenever(remoteFeedDataSource.fetchArticles(feed)).thenReturn(
+            Result.success(RemoteFeedDataSource.FetchArticlesResult(articles = articles, feedTitle = "Feed")),
+        )
+        whenever(downloadSettingsManager.inboxInitialLimit).thenReturn(flowOf("20"))
+        whenever(articleDao.getArticleCountByFeedUrl("feed")).thenReturn(1)
+        whenever(articleDao.getArticlesByUrls(any())).thenReturn(emptyList())
+
+        repository.refreshFeeds()
+
+        verify(remoteFeedDataSource, times(5)).fetchArticleImageUrl(any())
+        // The two beyond the budget are stored without an attempt so a later refresh can pick them up.
+        verify(articleDao, times(7)).insertArticle(any())
+    }
+
+    @Test
+    fun `refreshFeeds fills an existing article's missing image`() = runTest {
+        val feed = FeedEntity(url = "feed", title = "Feed")
+        val existing =
+            ArticleEntity(
+                id = "old",
+                title = "Old",
+                source = "test",
+                content = null,
+                url = "https://example.com/u1",
+                feedUrl = "feed",
+                isFromFeed = true,
+            )
+        whenever(feedDao.getAllFeeds()).thenReturn(flowOf(listOf(feed)))
+        whenever(remoteFeedDataSource.fetchArticles(feed)).thenReturn(
+            Result.success(RemoteFeedDataSource.FetchArticlesResult(articles = listOf(article("a1", "https://example.com/u1")), feedTitle = "Feed")),
+        )
+        whenever(downloadSettingsManager.inboxInitialLimit).thenReturn(flowOf("5"))
+        whenever(articleDao.getArticleCountByFeedUrl("feed")).thenReturn(1)
+        whenever(articleDao.getArticlesByUrls(any())).thenReturn(listOf(existing))
+        whenever(remoteFeedDataSource.fetchArticleImageUrl("https://example.com/u1"))
+            .thenReturn(Result.success("https://cdn.example.com/cover.jpg"))
+        whenever(imageDataSource.downloadAndSaveImage(any(), any())).thenReturn("/images/cover.webp")
+
+        repository.refreshFeeds()
+
+        verify(articleDao).updateArticleImage(
+            id = "old",
+            imageUrl = "https://cdn.example.com/cover.jpg",
+            localImageUrl = "/images/cover.webp",
+        )
+        verify(articleDao, never()).insertArticle(any())
+    }
+
+    @Test
+    fun `refreshFeeds remembers a page that has no image`() = runTest {
+        val feed = FeedEntity(url = "feed", title = "Feed")
+        val existing =
+            ArticleEntity(
+                id = "old",
+                title = "Old",
+                source = "test",
+                content = null,
+                url = "https://example.com/u1",
+                feedUrl = "feed",
+                isFromFeed = true,
+            )
+        whenever(feedDao.getAllFeeds()).thenReturn(flowOf(listOf(feed)))
+        whenever(remoteFeedDataSource.fetchArticles(feed)).thenReturn(
+            Result.success(RemoteFeedDataSource.FetchArticlesResult(articles = listOf(article("a1", "https://example.com/u1")), feedTitle = "Feed")),
+        )
+        whenever(downloadSettingsManager.inboxInitialLimit).thenReturn(flowOf("5"))
+        whenever(articleDao.getArticleCountByFeedUrl("feed")).thenReturn(1)
+        whenever(articleDao.getArticlesByUrls(any())).thenReturn(listOf(existing))
+
+        repository.refreshFeeds()
+
+        verify(articleDao).markImageLookupAttempted("old")
+    }
+
+    @Test
+    fun `refreshFeeds does not look up a page that was already checked`() = runTest {
+        val feed = FeedEntity(url = "feed", title = "Feed")
+        val existing =
+            ArticleEntity(
+                id = "old",
+                title = "Old",
+                source = "test",
+                content = null,
+                url = "https://example.com/u1",
+                feedUrl = "feed",
+                isFromFeed = true,
+                imageLookupAttempted = true,
+            )
+        whenever(feedDao.getAllFeeds()).thenReturn(flowOf(listOf(feed)))
+        whenever(remoteFeedDataSource.fetchArticles(feed)).thenReturn(
+            Result.success(RemoteFeedDataSource.FetchArticlesResult(articles = listOf(article("a1", "https://example.com/u1")), feedTitle = "Feed")),
+        )
+        whenever(downloadSettingsManager.inboxInitialLimit).thenReturn(flowOf("5"))
+        whenever(articleDao.getArticleCountByFeedUrl("feed")).thenReturn(1)
+        whenever(articleDao.getArticlesByUrls(any())).thenReturn(listOf(existing))
+
+        repository.refreshFeeds()
+
+        verify(remoteFeedDataSource, never()).fetchArticleImageUrl(any())
+    }
+
+    @Test
+    fun `refreshFeeds does not remember a failed page lookup`() = runTest {
+        val feed = FeedEntity(url = "feed", title = "Feed")
+        val existing =
+            ArticleEntity(
+                id = "old",
+                title = "Old",
+                source = "test",
+                content = null,
+                url = "https://example.com/u1",
+                feedUrl = "feed",
+                isFromFeed = true,
+            )
+        whenever(feedDao.getAllFeeds()).thenReturn(flowOf(listOf(feed)))
+        whenever(remoteFeedDataSource.fetchArticles(feed)).thenReturn(
+            Result.success(RemoteFeedDataSource.FetchArticlesResult(articles = listOf(article("a1", "https://example.com/u1")), feedTitle = "Feed")),
+        )
+        whenever(downloadSettingsManager.inboxInitialLimit).thenReturn(flowOf("5"))
+        whenever(articleDao.getArticleCountByFeedUrl("feed")).thenReturn(1)
+        whenever(articleDao.getArticlesByUrls(any())).thenReturn(listOf(existing))
+        whenever(remoteFeedDataSource.fetchArticleImageUrl("https://example.com/u1"))
+            .thenReturn(Result.failure(NarraError.Network.Timeout()))
+
+        repository.refreshFeeds()
+
+        verify(articleDao, never()).markImageLookupAttempted(any())
+    }
+
+    @Test
+    fun `first import only looks up images for the articles it will show`() = runTest {
+        val feed = FeedEntity(url = "feed", title = "Feed")
+        val articles = (1..3).map { index -> article("a$index", "https://example.com/u$index") }
+        whenever(feedDao.getAllFeeds()).thenReturn(flowOf(listOf(feed)))
+        whenever(remoteFeedDataSource.fetchArticles(feed)).thenReturn(
+            Result.success(RemoteFeedDataSource.FetchArticlesResult(articles = articles, feedTitle = "Feed")),
+        )
+        whenever(downloadSettingsManager.inboxInitialLimit).thenReturn(flowOf("2"))
+        whenever(articleDao.getArticleCountByFeedUrl("feed")).thenReturn(0)
+        whenever(articleDao.getArticlesByUrls(any())).thenReturn(emptyList())
+
+        repository.refreshFeeds()
+
+        verify(remoteFeedDataSource, times(2)).fetchArticleImageUrl(any())
     }
 
     private fun article(

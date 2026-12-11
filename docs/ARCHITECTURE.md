@@ -26,7 +26,7 @@ scheme (for example, `epub://` for imported books), and is otherwise transparent
 app. See [CONTENT_PARSING.md](CONTENT_PARSING.md) for details.
 
 ### `ImageDataSource`
-Handles the downloading and local persistence of images for articles and feeds, ensuring they are available for offline listening.
+Handles the downloading and local persistence of images for articles and feeds, ensuring they are available for offline listening. When a feed item carries no image of its own (for example, feeds whose `<description>` is empty), a bounded number of new inbox items per refresh are looked up in the article page's prefix and their OpenGraph/JSON-LD preview image is stored like a feed image; see [CONTENT_PARSING.md](CONTENT_PARSING.md#preview-thumbnails).
 
 ### `HtmlParser`
 Located in `data/parsing` (`HtmlParser.kt`), it is responsible for converting raw HTML content from various sources into a list of `ContentBlock`s, which are then used for both UI rendering and TTS synthesis.

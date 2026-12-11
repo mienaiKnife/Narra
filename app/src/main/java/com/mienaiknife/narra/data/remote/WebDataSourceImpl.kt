@@ -16,22 +16,18 @@
 package com.mienaiknife.narra.data.remote
 
 import com.mienaiknife.narra.data.NetworkConstants
+import com.mienaiknife.narra.data.parsing.ArticleMetadataExtractor
 import com.mienaiknife.narra.domain.models.Article
 import com.mienaiknife.narra.ui.utils.UrlUtils
 import com.mienaiknife.narra.utils.DateUtils
 import com.mienaiknife.narra.utils.HtmlUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import net.dankito.readability4j.Readability4J
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
-import java.net.URI
 import java.util.UUID
 import javax.inject.Inject
 
@@ -83,10 +79,6 @@ constructor(
          * pass, instead of one full document scan per selector.
          */
         val JUNK_SELECTOR = JUNK_SELECTORS.joinToString(", ")
-
-        val JSON_LD_DATE_KEYS = listOf("datePublished", "dateCreated", "uploadDate")
-
-        val JSON_LD_IMAGE_KEYS = listOf("image", "thumbnailUrl")
     }
 
     override suspend fun downloadArticle(url: String): Result<Article> {
@@ -109,7 +101,7 @@ constructor(
                         ).apply {
                             // Some sites reject requests that arrive without a Referer. Send the
                             // article's own origin so no other host learns what is being read.
-                            originOf(url)?.let { header("Referer", it) }
+                            UrlUtils.originOf(url)?.let { header("Referer", it) }
                         }.build()
 
                 val html =
@@ -126,11 +118,10 @@ constructor(
                 val doc = Jsoup.parse(html, url)
 
                 // Read metadata before preCleanDocument strips <script> tags, which carry the
-                // JSON-LD block used as the primary source for dates and images. The JSON-LD is
-                // parsed once and feeds both lookups.
-                val jsonLd = extractJsonLdMetadata(doc)
-                val publishedAt = jsonLd.date ?: extractPublishedDate(doc)
-                val imageUrl = jsonLd.image ?: extractImageUrl(doc)
+                // JSON-LD block used as the primary source for dates and images.
+                val metadata = ArticleMetadataExtractor.extract(doc)
+                val publishedAt = metadata.publishedAt
+                val imageUrl = metadata.imageUrl
 
                 preCleanDocument(doc)
 
@@ -183,15 +174,6 @@ constructor(
         }
     }
 
-    private fun originOf(url: String): String? = try {
-        val uri = URI(url)
-        val scheme = uri.scheme
-        val host = uri.host
-        if (scheme == null || host == null) null else "$scheme://$host/"
-    } catch (_: Exception) {
-        null
-    }
-
     private fun preCleanDocument(doc: Document) {
         // Remove junk before converting SVGs: nav/footer/social icons are the bulk of the inline
         // SVGs on a page, so Base64-encoding them first would be work done on discarded nodes.
@@ -223,83 +205,5 @@ constructor(
 
             svg.replaceWith(img)
         }
-    }
-
-    private data class JsonLdMetadata(
-        val date: String? = null,
-        val image: String? = null,
-    )
-
-    /** Single pass over the JSON-LD blocks; both the date and the image lookups use the result. */
-    private fun extractJsonLdMetadata(doc: Document): JsonLdMetadata {
-        var date: String? = null
-        var image: String? = null
-        for (tag in doc.select("script[type=application/ld+json]")) {
-            val json = parseJsonLd(tag.data()) ?: continue
-            if (date == null) date = findFirstKeyInJson(json, JSON_LD_DATE_KEYS)
-            if (image == null) image = findFirstKeyInJson(json, JSON_LD_IMAGE_KEYS)
-            if (date != null && image != null) break
-        }
-        return JsonLdMetadata(date, image)
-    }
-
-    private fun parseJsonLd(script: String): JsonElement? = try {
-        Json.parseToJsonElement(script)
-    } catch (_: Exception) {
-        // Ignore malformed JSON-LD
-        null
-    }
-
-    private fun findFirstKeyInJson(
-        element: JsonElement,
-        keys: List<String>,
-    ): String? = try {
-        keys.firstNotNullOfOrNull { key -> findKeyInJson(element, key) }
-    } catch (_: Exception) {
-        // Ignore JSON-LD values that are not a plain string (e.g. a nested image object)
-        null
-    }
-
-    private fun extractPublishedDate(doc: Document): String? {
-        // Meta-tag fallback: the JSON-LD date is read once in downloadArticle.
-        return doc.select("meta[property=article:published_time]").attr("content").ifEmpty { null }
-            ?: doc.select("meta[name=publish-date]").attr("content").ifEmpty { null }
-            ?: doc.select("meta[property=og:pubdate]").attr("content").ifEmpty { null }
-            ?: doc.select("meta[name=pubdate]").attr("content").ifEmpty { null }
-            ?: doc.select("meta[name=date]").attr("content").ifEmpty { null }
-            // Specific Substack meta tag
-            ?: doc.select("meta[property=og:article:published_time]").attr("content").ifEmpty { null }
-            ?: doc.select("meta[name=dc.date]").attr("content").ifEmpty { null }
-            ?: doc.select("meta[name=dc.date.issued]").attr("content").ifEmpty { null }
-            ?: doc.select("meta[name=dcterms.created]").attr("content").ifEmpty { null }
-            ?: doc.select("time[itemprop=datePublished]").attr("datetime").ifEmpty { null }
-            ?: doc
-                .select("time[datetime]")
-                .firstOrNull()
-                ?.attr("datetime")
-                ?.ifEmpty { null }
-    }
-
-    private fun extractImageUrl(doc: Document): String? {
-        // Meta-tag fallback: the JSON-LD image is read once in downloadArticle.
-        return doc.select("meta[property=og:image:secure_url]").attr("content").ifEmpty { null }
-            ?: doc.select("meta[property=og:image]").attr("content").ifEmpty { null }
-            ?: doc.select("meta[name=twitter:image]").attr("content").ifEmpty { null }
-            ?: doc.select("meta[property=og:image:url]").attr("content").ifEmpty { null }
-            ?: doc.select("link[rel=image_src]").attr("href").ifEmpty { null }
-    }
-
-    private fun findKeyInJson(
-        element: JsonElement,
-        key: String,
-    ): String? = when (element) {
-        is JsonObject -> {
-            element[key]?.jsonPrimitive?.content
-                ?: element.values.firstNotNullOfOrNull { findKeyInJson(it, key) }
-        }
-        is kotlinx.serialization.json.JsonArray -> {
-            element.firstNotNullOfOrNull { findKeyInJson(it, key) }
-        }
-        else -> null
     }
 }

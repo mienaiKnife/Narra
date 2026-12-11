@@ -85,6 +85,20 @@ object UrlUtils {
     }
 
     /**
+     * The scheme and host of [url] as an origin (`https://example.com/`), or null when it cannot
+     * be parsed. Used as the `Referer` when fetching a page, so the host learns nothing more than
+     * that one of its own pages is being read.
+     */
+    fun originOf(url: String): String? = try {
+        val uri = URI(url)
+        val scheme = uri.scheme
+        val host = uri.host
+        if (scheme == null || host == null) null else "$scheme://$host/"
+    } catch (_: Exception) {
+        null
+    }
+
+    /**
      * Returns the site's own favicon URL (`<scheme>://<host>/favicon.ico`), or null when the input
      * is missing, cannot be parsed, or is not an http/https URL. Fetching the icon from the site
      * itself keeps feed and article URLs from leaking to a third-party icon service.
