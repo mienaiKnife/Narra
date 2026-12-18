@@ -110,7 +110,9 @@ Rules of thumb:
 - Merge one Dependabot group at a time and wait for a green run on `main` before merging the next.
 - Run `./scripts/local-ci.sh` before merging anything non-trivial.
 - Toolchain major versions (Kotlin, AGP, Hilt, KSP) are ignored by Dependabot and must be handled
-  manually as a coordinated change.
+  manually as a coordinated change. Kotlin minor versions are ignored too: Dependabot treats
+  `2.4.x → 2.5.0` as semver-minor, but Hilt/Dagger 2.61's bundled `kotlin-metadata-jvm` only reads
+  metadata up to `2.4.0`. Kotlin patches still flow through Dependabot.
 - A toolchain major is only "due" when something forces it — a new androidx AAR needing a higher
   `compileSdk`, or a security fix. Do not pull one forward just because it exists.
 - Enable **Dependabot security updates** in the repository security settings (they are a separate

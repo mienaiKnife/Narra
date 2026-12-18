@@ -45,9 +45,12 @@ updates:
     ignore:
       # Toolchain majors are coupled across Kotlin, KSP, Hilt, AGP/Lint and compileSdk,
       # so they are applied by hand as one coordinated change.
+      # Kotlin 2.5 is semver-minor but breaks Hilt/Dagger 2.61's metadata reader (max 2.4.0).
+      # Ignore Kotlin minors until Dagger supports 2.5 metadata; patches still flow.
       - dependency-name: "org.jetbrains.kotlin*"
         update-types:
           - "version-update:semver-major"
+          - "version-update:semver-minor"
       - dependency-name: "com.google.devtools.ksp*"
         update-types:
           - "version-update:semver-major"
