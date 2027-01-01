@@ -160,6 +160,11 @@ Typography rules:
   Do not use it for long prose.
 - **Do not override `platformStyle`, line height, or letter spacing** outside the theme or the
   reader's deliberate line-spacing control.
+- **Multi-line reference lists:** when separate `Text` items must read as one continuous list (the
+  ARPAbet/X-SAMPA reference dialogs), keep the type role's line height but set
+  `LineHeightStyle(trim = Trim.None)` on the item style. The theme trims first/last line leading,
+  which makes the space between single-line items smaller than wrapped-line spacing with Roboto and
+  larger with OpenDyslexic3; retaining the full line box on every line makes both gaps equal.
 
 ### Font Family
 

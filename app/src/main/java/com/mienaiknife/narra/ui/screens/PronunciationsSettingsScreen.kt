@@ -72,6 +72,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.fromHtml
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.tooling.preview.PreviewLightDark
 import androidx.compose.ui.unit.dp
@@ -471,7 +472,6 @@ fun PronunciationEditorDialog(
                     value = input,
                     onValueChange = { input = it },
                     label = { Text(stringResource(R.string.settings_pronunciations_input)) },
-                    placeholder = { Text(notation.placeholder()) },
                     singleLine = true,
                     isError = pronunciationError != null,
                     shape = NarraTextFieldShape,
@@ -531,14 +531,6 @@ private fun PronunciationNotation.label(): String = stringResource(
 )
 
 @Composable
-private fun PronunciationNotation.placeholder(): String = stringResource(
-    when (this) {
-        PronunciationNotation.ARPABET -> R.string.settings_pronunciations_arpabet_placeholder
-        PronunciationNotation.XSAMPA -> R.string.settings_pronunciations_xsampa_placeholder
-    },
-)
-
-@Composable
 private fun PronunciationNotation.helpLabel(): String = stringResource(
     when (this) {
         PronunciationNotation.ARPABET -> R.string.settings_pronunciations_help_arpabet
@@ -566,7 +558,17 @@ private fun PronunciationHelpDialog(
         },
     )
     val parsedLines = remember(lines) { lines.map { AnnotatedString.fromHtml(it) } }
-    val baseStyle = MaterialTheme.typography.bodyMedium
+    // Each reference entry is its own Text, so with the theme's trimmed line-height style a
+    // single-line entry is shorter or taller than a wrapped line depending on the font's metrics:
+    // Roboto trims tighter than bodyMedium's 20 sp line height and OpenDyslexic3 does not. Keeping
+    // the full line box on every entry's first and last line makes the gap between entries match
+    // the gap between wrapped lines for both fonts.
+    val baseStyle = MaterialTheme.typography.bodyMedium.copy(
+        lineHeightStyle = LineHeightStyle(
+            alignment = LineHeightStyle.Alignment.Center,
+            trim = LineHeightStyle.Trim.None,
+        ),
+    )
     val indentedStyle = baseStyle.copy(
         textIndent = TextIndent(firstLine = 0.sp, restLine = 24.sp),
     )

@@ -164,8 +164,6 @@
     <string name="settings_pronunciations_notation_xsampa">X-SAMPA</string>
     <string name="settings_pronunciations_input">Pronunciation</string>
     <!-- The stress digits and X-SAMPA symbols are intentional notation, not misspellings. -->
-    <string name="settings_pronunciations_arpabet_placeholder" tools:ignore="Typos">For example: N AA1 R AH0</string>
-    <string name="settings_pronunciations_xsampa_placeholder" tools:ignore="Typos">For example: \"nA:r\\@</string>
     <string name="settings_pronunciations_ipa_preview">IPA: %1$s</string>
     <string name="settings_pronunciations_help_arpabet">ARPAbet help</string>
     <string name="settings_pronunciations_help_xsampa">X-SAMPA help</string>
