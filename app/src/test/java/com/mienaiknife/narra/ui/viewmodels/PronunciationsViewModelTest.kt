@@ -18,6 +18,7 @@ package com.mienaiknife.narra.ui.viewmodels
 import com.mienaiknife.narra.domain.TtsEngine
 import com.mienaiknife.narra.domain.TtsState
 import com.mienaiknife.narra.domain.models.CustomPronunciation
+import com.mienaiknife.narra.domain.models.PronunciationNotation
 import com.mienaiknife.narra.domain.pronunciation.PronunciationValidator
 import com.mienaiknife.narra.domain.repository.CustomPronunciationRepository
 import kotlinx.coroutines.Dispatchers
@@ -63,19 +64,49 @@ class PronunciationsViewModelTest {
         Dispatchers.resetMain()
     }
 
+    private fun arpabetEntry(
+        word: String,
+        input: String = "N AA1 R AH0",
+        language: String = CustomPronunciation.DEFAULT_LANGUAGE,
+    ): CustomPronunciation {
+        val validated = PronunciationValidator.validate(
+            word,
+            input,
+            PronunciationNotation.ARPABET,
+        ) as PronunciationValidator.Result.Valid
+        return CustomPronunciation(
+            word = word,
+            input = input,
+            notation = PronunciationNotation.ARPABET,
+            ipa = validated.ipa,
+            language = language,
+        )
+    }
+
     @Test
     fun `save uses upsert for a new word`() = runTest {
-        viewModel.save("Narra", "N AA1 R AH0")
+        viewModel.save("Narra", "N AA1 R AH0", PronunciationNotation.ARPABET)
         advanceUntilIdle()
 
         assertEquals(listOf("upsert:narra"), repository.calls)
     }
 
     @Test
-    fun `save replaces the old entry when the word changes`() = runTest {
-        val original = CustomPronunciation(word = "Narra", arpabet = "N AA1 R AH0")
+    fun `save stores canonical ipa for an xsampa entry`() = runTest {
+        viewModel.save("Narra", "\"nA:r\\@", PronunciationNotation.XSAMPA)
+        advanceUntilIdle()
 
-        viewModel.save("Nara", "N AA1 R AH0", original)
+        val saved = repository.saved.single()
+        assertEquals("n ˈ ɑː ɹ ə", saved.ipa)
+        assertEquals("\"nA:r\\@", saved.input)
+        assertEquals(PronunciationNotation.XSAMPA, saved.notation)
+    }
+
+    @Test
+    fun `save replaces the old entry when the word changes`() = runTest {
+        val original = arpabetEntry("Narra")
+
+        viewModel.save("Nara", "N AA1 R AH0", PronunciationNotation.ARPABET, original)
         advanceUntilIdle()
 
         assertEquals(listOf("replace:narra->nara"), repository.calls)
@@ -83,9 +114,9 @@ class PronunciationsViewModelTest {
 
     @Test
     fun `save only changes the pronunciation in place`() = runTest {
-        val original = CustomPronunciation(word = "Narra", arpabet = "N AA1 R AH0")
+        val original = arpabetEntry("Narra")
 
-        viewModel.save("Narra", "N AA1 R AA0", original)
+        viewModel.save("Narra", "N AA1 R AA0", PronunciationNotation.ARPABET, original)
         advanceUntilIdle()
 
         assertEquals(listOf("upsert:narra"), repository.calls)
@@ -93,7 +124,7 @@ class PronunciationsViewModelTest {
 
     @Test
     fun `invalid pronunciation is rejected before storage`() = runTest {
-        viewModel.save("Narra", "N ZZ1")
+        viewModel.save("Narra", "N ZZ1", PronunciationNotation.ARPABET)
         advanceUntilIdle()
 
         assertTrue(repository.calls.isEmpty())
@@ -101,7 +132,7 @@ class PronunciationsViewModelTest {
 
     @Test
     fun `delete delegates to the repository`() = runTest {
-        val entry = CustomPronunciation(word = "Narra", arpabet = "N AA1 R AH0")
+        val entry = arpabetEntry("Narra")
 
         viewModel.delete(entry)
         advanceUntilIdle()
@@ -111,7 +142,7 @@ class PronunciationsViewModelTest {
 
     @Test
     fun `preview speaks the entry through the engine`() = runTest {
-        val entry = CustomPronunciation(word = "Narra", arpabet = "N AA1 R AH0")
+        val entry = arpabetEntry("Narra")
 
         viewModel.preview(entry)
         advanceUntilIdle()
@@ -121,7 +152,7 @@ class PronunciationsViewModelTest {
 
     @Test
     fun `preview waits for initialization to finish instead of being dropped`() = runTest {
-        val entry = CustomPronunciation(word = "Narra", arpabet = "N AA1 R AH0")
+        val entry = arpabetEntry("Narra")
         engineState.value = TtsState.Initializing
 
         viewModel.preview(entry)
@@ -136,9 +167,9 @@ class PronunciationsViewModelTest {
 
     @Test
     fun `preview after a save waits for the lexicon reload`() = runTest {
-        val entry = CustomPronunciation(word = "Narra", arpabet = "N AA1 R AH0")
+        val entry = arpabetEntry("Narra")
 
-        viewModel.save("Narra", "N AA1 R AH0")
+        viewModel.save("Narra", "N AA1 R AH0", PronunciationNotation.ARPABET)
         advanceUntilIdle()
         viewModel.preview(entry)
         runCurrent()
@@ -158,9 +189,9 @@ class PronunciationsViewModelTest {
     @Test
     fun `ui state shows English entries sorted by their normalized word`() = runTest {
         repository.entries.value = listOf(
-            CustomPronunciation(word = "Zeta", arpabet = "Z EY1 T AH0"),
-            CustomPronunciation(word = "Nara", arpabet = "N AA1 R AH0", language = "fr"),
-            CustomPronunciation(word = "narra", arpabet = "N AA1 R AH0"),
+            arpabetEntry("Zeta", "Z EY1 T AH0"),
+            arpabetEntry("Nara", "N AA1 R AH0", language = "fr"),
+            arpabetEntry("narra", "N AA1 R AH0"),
         )
         val collector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             viewModel.uiState.collect { }
@@ -178,6 +209,7 @@ class PronunciationsViewModelTest {
     private class FakeCustomPronunciationRepository : CustomPronunciationRepository {
         val entries = MutableStateFlow<List<CustomPronunciation>>(emptyList())
         val calls = mutableListOf<String>()
+        val saved = mutableListOf<CustomPronunciation>()
 
         override fun observeAll() = entries
 
@@ -185,6 +217,7 @@ class PronunciationsViewModelTest {
 
         override suspend fun upsert(entry: CustomPronunciation): Result<Unit> {
             calls += "upsert:${PronunciationValidator.normalizeWord(entry.word)}"
+            saved += entry
             return Result.success(Unit)
         }
 
@@ -194,6 +227,7 @@ class PronunciationsViewModelTest {
         ): Result<Unit> {
             calls += "replace:${PronunciationValidator.normalizeWord(previous.word)}" +
                 "->${PronunciationValidator.normalizeWord(replacement.word)}"
+            saved += replacement
             return Result.success(Unit)
         }
 

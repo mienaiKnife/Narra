@@ -34,6 +34,7 @@ import com.mienaiknife.narra.domain.NarraError
 import com.mienaiknife.narra.domain.models.TtsModel
 import com.mienaiknife.narra.domain.pronunciation.ArpabetToIpa
 import com.mienaiknife.narra.domain.pronunciation.PronunciationValidator
+import com.mienaiknife.narra.domain.pronunciation.XsampaToIpa
 import com.mienaiknife.narra.domain.repository.CustomPronunciationRepository
 import com.mienaiknife.narra.domain.repository.ModelRepository
 import com.mienaiknife.narra.utils.Log
@@ -557,9 +558,10 @@ class ModelRepositoryImpl @Inject constructor(
     /**
      * Reads the user's pronunciations for [language] as `normalized word -> IPA phones`.
      *
-     * Entries that fail validation are skipped: one bad entry must not take the rest of the list (or
-     * the base lexicon) down with it. A repository failure is treated the same way, so a broken
-     * database still lets the engine open the base lexicon.
+     * The IPA is canonical and stored with the entry, so no notation conversion happens here.
+     * Entries with an unusable word or missing IPA are skipped: one bad entry must not take the
+     * rest of the list (or the base lexicon) down with it. A repository failure is treated the same
+     * way, so a broken database still lets the engine open the base lexicon.
      */
     private suspend fun customPronunciationOverrides(language: String): Map<String, String> = try {
         val overrides = LinkedHashMap<String, String>()
@@ -569,16 +571,11 @@ class ModelRepositoryImpl @Inject constructor(
                 Log.w("ModelRepository", "Skipping custom pronunciation with an unusable word: '${entry.word}'")
                 continue
             }
-            when (val converted = ArpabetToIpa.convert(entry.arpabet)) {
-                is ArpabetToIpa.Result.Success -> overrides[key] = converted.ipa
-                is ArpabetToIpa.Result.Failure -> {
-                    val token = converted.token?.let { " ($it)" }.orEmpty()
-                    Log.w(
-                        "ModelRepository",
-                        "Skipping custom pronunciation for '$key': ${converted.reason}$token",
-                    )
-                }
+            if (entry.ipa.isBlank()) {
+                Log.w("ModelRepository", "Skipping custom pronunciation for '$key': empty IPA")
+                continue
             }
+            overrides[key] = entry.ipa
         }
         overrides
     } catch (e: CancellationException) {
@@ -590,8 +587,8 @@ class ModelRepositoryImpl @Inject constructor(
 
     /**
      * Revision of the override set, or `""` when there are none. Including it in the marker makes
-     * [LexiconPatcher] regenerate the merged file whenever the entries or the ARPAbet mapping change;
-     * removing the last entry drops the revision and rebuilds the base-plus-supplement copy.
+     * [LexiconPatcher] regenerate the merged file whenever the entries or the notation converters
+     * change; removing the last entry drops the revision and rebuilds the base-plus-supplement copy.
      */
     private fun overrideRevision(overrides: Map<String, String>): String {
         if (overrides.isEmpty()) return ""
@@ -602,7 +599,7 @@ class ModelRepositoryImpl @Inject constructor(
         val hex = hash.joinToString("") { byte ->
             byte.toInt().and(0xFF).toString(16).padStart(2, '0')
         }
-        return "arpabet-${ArpabetToIpa.VERSION}:${hex.take(16)}"
+        return "pronunciation-${ArpabetToIpa.VERSION}-${XsampaToIpa.VERSION}:${hex.take(16)}"
     }
 
     /**

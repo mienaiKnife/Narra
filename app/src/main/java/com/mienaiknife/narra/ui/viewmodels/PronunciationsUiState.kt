@@ -44,8 +44,9 @@ data class PronunciationsUiState(
 /**
  * Maps a validation failure to the message shown in a toast after saving and inline in the editor.
  *
- * [detail] is the offending ARPAbet token for [PronunciationValidator.Error.UNKNOWN_SYMBOL] and
- * [PronunciationValidator.Error.STRESS_ON_CONSONANT].
+ * [detail] is the offending symbol for [PronunciationValidator.Error.UNKNOWN_SYMBOL],
+ * [PronunciationValidator.Error.STRESS_ON_CONSONANT], and
+ * [PronunciationValidator.Error.STRESS_WITHOUT_VOWEL].
  */
 internal fun PronunciationValidator.Error.toUiText(detail: String? = null): UiText = when (this) {
     PronunciationValidator.Error.EMPTY_WORD ->
@@ -65,6 +66,9 @@ internal fun PronunciationValidator.Error.toUiText(detail: String? = null): UiTe
 
     PronunciationValidator.Error.STRESS_ON_CONSONANT ->
         UiText.StringResource(R.string.settings_pronunciations_error_stress_on_consonant, detail.orEmpty())
+
+    PronunciationValidator.Error.STRESS_WITHOUT_VOWEL ->
+        UiText.StringResource(R.string.settings_pronunciations_error_stress_without_vowel)
 
     PronunciationValidator.Error.TOO_MANY_SYMBOLS ->
         UiText.StringResource(R.string.settings_pronunciations_error_too_many_symbols)

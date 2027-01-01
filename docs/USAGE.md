@@ -71,13 +71,14 @@ Provides high-quality, natural-sounding AI voices that run entirely on your devi
 If a name, brand, acronym, or technical term is spelled out or pronounced oddly, you can give it a pronunciation of your own. This works with the on-device AI voices only.
 
 1. Go to **Settings > Voices > Custom pronunciations**.
-2. Enter the word or phrase, then its pronunciation in American English ARPAbet (not IPA), separated by spaces. For example, `Narra` → `N AA1 R AH0`, or `Kaldi` → `K AA1 L D IY0`.
+2. Enter the word or phrase, choose **ARPAbet - American English** or **X-SAMPA**, then enter the pronunciation separated by spaces (for ARPAbet) or as compact phones (for X-SAMPA). For example, `Narra` → `N AA1 R AH0` in ARPAbet, or `Narra` → `"nA:r\@` and `water` → `"wO:t@` in X-SAMPA.
 3. Save the entry. Playback stops while the voice reloads, and the new pronunciation applies from then on.
 
-- **Edit or delete**: Change an existing entry to correct it, or delete it to go back to the dictionary's pronunciation. Entries are matched after lowercasing and whitespace cleanup, so saving the same word again replaces the old entry.
-- **Stress**: A `1` after a vowel is primary stress, `2` is secondary, and `0` (or no digit) is unstressed. Consonants take no digit.
+- **Edit or delete**: Change an existing entry to correct it, or delete it to go back to the dictionary's pronunciation. Entries are matched after lowercasing and whitespace cleanup, so saving the same word again replaces the old entry. The IPA conversion is shown and saved with the entry.
+- **ARPAbet stress**: A `1` after a vowel is primary stress, `2` is secondary, and `0` (or no digit) is unstressed. Consonants take no digit. ARPAbet is American English only.
+- **X-SAMPA stress and length**: Put `"` before a stressed syllable, `%` before a secondary stress, `:` after a vowel for a long vowel, and `` ` `` after a vowel for an American r-colored vowel. X-SAMPA is limited to English symbols and can express British distinctions such as `Q` (lot), `3:` (bird), and `@U` (go).
 - **Word rules**: Use letters, spaces, apostrophes, and hyphens only. Numbers and sentence punctuation are rewritten before speech, so an entry containing them would never match. Short phrases work too.
-- **Only exact forms**: Possessives and other inflections are not generated from an entry. Add `Narra's` or `Narras` separately if they need the same pronunciation.
+- **Only exact forms and one accent list**: Possessives and other inflections are not generated from an entry. Add `Narra's` or `Narras` separately if they need the same pronunciation. Entries are not regional: per-accent pronunciations are deferred, so the same entry applies to every English voice.
 
 ## Settings and Data
 

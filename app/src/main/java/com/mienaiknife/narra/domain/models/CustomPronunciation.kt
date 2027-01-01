@@ -18,17 +18,19 @@ package com.mienaiknife.narra.domain.models
 /**
  * A user-supplied pronunciation for a word or phrase.
  *
- * The on-device Sherpa-ONNX frontend pronounces only what its downloaded lexicon contains.
- * [arpabet] is stored in the user's notation (American English ARPAbet) rather than as IPA so the
- * mapping can be improved later without discarding what the user entered. The repository converts
- * it to the lexicon's phones when the patched lexicon is written.
+ * [input] is the text exactly as the user typed it in [notation] (American English ARPAbet or
+ * English X-SAMPA), kept so the editor can reopen the entry without converting backwards. [ipa] is
+ * the canonical phone string produced by the converter at save time and appended to the merged
+ * lexicon. Both notations map onto the phone inventory of the English lexicon.
  *
- * [language] scopes the entry; only English lexicons are supported today, but other languages will
- * need their own phonetic alphabet.
+ * [language] scopes the entry; only English lexicons are supported today. Entries apply to every
+ * English voice (American and British alike) because per-accent pronunciations are deferred.
  */
 data class CustomPronunciation(
     val word: String,
-    val arpabet: String,
+    val input: String,
+    val notation: PronunciationNotation,
+    val ipa: String,
     val language: String = DEFAULT_LANGUAGE,
 ) {
     companion object {

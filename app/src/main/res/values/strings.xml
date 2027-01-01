@@ -153,27 +153,34 @@
         <item quantity="other">%1$d voices</item>
     </plurals>
     <string name="settings_pronunciations_title">Custom pronunciations</string>
-    <string name="settings_pronunciations_intro">Use ARPAbet to program how the AI TTS pronounces words. Applies to English voices only</string>
+    <string name="settings_pronunciations_intro">Use ARPAbet (for American English) or X-SAMPA (for both American and British English) to program how the AI TTS pronounces words. Applies to English voices only</string>
     <string name="settings_pronunciations_saved_section">Saved pronunciations</string>
     <string name="settings_pronunciations_empty">No custom pronunciations yet. Add one to get started</string>
     <string name="settings_pronunciations_add">Add pronunciation</string>
     <string name="settings_pronunciations_edit">Edit pronunciation</string>
     <string name="settings_pronunciations_word">Word or phrase</string>
-    <string name="settings_pronunciations_arpabet">ARPAbet pronunciation</string>
-    <!-- The stress digits are intentional ARPAbet notation, not misspellings. -->
+    <string name="settings_pronunciations_notation">Notation</string>
+    <string name="settings_pronunciations_notation_arpabet">ARPAbet - American English</string>
+    <string name="settings_pronunciations_notation_xsampa">X-SAMPA</string>
+    <string name="settings_pronunciations_input">Pronunciation</string>
+    <!-- The stress digits and X-SAMPA symbols are intentional notation, not misspellings. -->
     <string name="settings_pronunciations_arpabet_placeholder" tools:ignore="Typos">For example: N AA1 R AH0</string>
+    <string name="settings_pronunciations_xsampa_placeholder" tools:ignore="Typos">For example: \"nA:r\\@</string>
     <string name="settings_pronunciations_ipa_preview">IPA: %1$s</string>
-    <string name="settings_pronunciations_help">ARPAbet help</string>
-    <string name="settings_pronunciations_help_title">ARPAbet reference</string>
+    <string name="settings_pronunciations_help_arpabet">ARPAbet help</string>
+    <string name="settings_pronunciations_help_xsampa">X-SAMPA help</string>
+    <string name="settings_pronunciations_help_title_arpabet">ARPAbet reference, American English</string>
+    <string name="settings_pronunciations_help_title_xsampa">X-SAMPA reference</string>
     <string name="settings_pronunciations_delete_title">Delete pronunciation?</string>
     <string name="settings_pronunciations_delete_message">Remove the custom pronunciation for %1$s?</string>
     <string name="settings_pronunciations_play_desc">Play pronunciation</string>
     <string name="settings_pronunciations_error_empty_word">Enter a word or phrase</string>
     <string name="settings_pronunciations_error_word_too_long">The word is too long. Try a shorter word or phrase</string>
     <string name="settings_pronunciations_error_invalid_word">The word can only contain letters, spaces, apostrophes, and hyphens</string>
-    <string name="settings_pronunciations_error_empty_pronunciation">Enter an ARPAbet pronunciation</string>
-    <string name="settings_pronunciations_error_unknown_symbol">Unknown ARPAbet symbol: %1$s</string>
+    <string name="settings_pronunciations_error_empty_pronunciation">Enter a pronunciation</string>
+    <string name="settings_pronunciations_error_unknown_symbol">Unknown pronunciation symbol: %1$s</string>
     <string name="settings_pronunciations_error_stress_on_consonant">Stress numbers go on vowels only: %1$s</string>
+    <string name="settings_pronunciations_error_stress_without_vowel">Place stress before a vowel</string>
     <string name="settings_pronunciations_error_too_many_symbols">That pronunciation has too many symbols</string>
     <string name="settings_pronunciations_save_failed">Could not save the pronunciation</string>
     <string name="settings_pronunciations_delete_failed">Could not delete the pronunciation</string>
@@ -345,6 +352,8 @@
     <string-array name="settings_search_keywords_pronunciations">
         <item>tts</item>
         <item>arpabet</item>
+        <item>xsampa</item>
+        <item>sampa</item>
         <item>ipa</item>
         <item>words</item>
         <item>lexicon</item>
@@ -393,21 +402,109 @@
         <item>rss</item>
     </string-array>
 
-    <!-- Custom pronunciations ARPAbet reference (American English, intentionally untranslated) -->
+    <!-- Custom pronunciations ARPAbet reference, American English, intentionally untranslated -->
     <string-array name="settings_pronunciations_arpabet_help" translatable="false">
-        <item>Vowels (1 = primary stress, 2 = secondary stress, 0 or no digit = unstressed)</item>
-        <item>AA as in father, AE as in cat, AH as in cup, AO as in thought</item>
-        <item>AW as in cow, AY as in hide, EH as in bed, ER as in bird</item>
-        <item>EY as in say, IH as in sit, IY as in see, OW as in go</item>
-        <item>OY as in boy, UH as in book, UW as in blue</item>
-        <item>Consonants</item>
-        <item>B as in bat, CH as in cheese, D as in dog, DH as in this</item>
-        <item>F as in fan, G as in go, HH as in hat, JH as in jump</item>
-        <item>K as in cat, L as in leaf, M as in man, N as in no</item>
-        <item>NG as in sing, P as in pen, R as in red, S as in sun</item>
-        <item>SH as in shoe, T as in top, TH as in think, V as in van</item>
-        <item>W as in wet, Y as in yes, Z as in zoo, ZH as in measure</item>
-        <item>Separate phones with spaces, for example: N AA1 R AH0</item>
+        <item>Syllables are separated with spaces and stress is indicated with a number after the vowel, i.e. 1 is primary stress, 2 is secondary stress, and 0 or no number is unstressed. Narra is pronounced N EH1 R AH0</item>
+        <item> </item>
+        <item>Vowels:</item>
+        <item>AA as in f&lt;b&gt;a&lt;/b&gt;ther</item>
+        <item>AE as in c&lt;b&gt;a&lt;/b&gt;t</item>
+        <item>AH as in c&lt;b&gt;u&lt;/b&gt;p</item>
+        <item>AO as in th&lt;b&gt;ou&lt;/b&gt;ght</item>
+        <item>AW as in c&lt;b&gt;ow&lt;/b&gt;</item>
+        <item>AY as in h&lt;b&gt;i&lt;/b&gt;de</item>
+        <item>EH as in b&lt;b&gt;e&lt;/b&gt;d</item>
+        <item>ER as in b&lt;b&gt;ir&lt;/b&gt;d</item>
+        <item>EY as in s&lt;b&gt;ay&lt;/b&gt;</item>
+        <item>IH as in s&lt;b&gt;i&lt;/b&gt;t</item>
+        <item>IY as in s&lt;b&gt;ee&lt;/b&gt;</item>
+        <item>OW as in g&lt;b&gt;o&lt;/b&gt;</item>
+        <item>OY as in b&lt;b&gt;oy&lt;/b&gt;</item>
+        <item>UH as in b&lt;b&gt;oo&lt;/b&gt;k</item>
+        <item>UW as in bl&lt;b&gt;ue&lt;/b&gt;</item>
+        <item> </item>
+        <item>Consonants:</item>
+        <item>B as in &lt;b&gt;b&lt;/b&gt;at</item>
+        <item>CH as in &lt;b&gt;ch&lt;/b&gt;eese</item>
+        <item>D as in &lt;b&gt;d&lt;/b&gt;og</item>
+        <item>DH as in &lt;b&gt;th&lt;/b&gt;is</item>
+        <item>F as in &lt;b&gt;f&lt;/b&gt;an</item>
+        <item>G as in &lt;b&gt;g&lt;/b&gt;o</item>
+        <item>HH as in &lt;b&gt;h&lt;/b&gt;at</item>
+        <item>JH as in &lt;b&gt;j&lt;/b&gt;ump</item>
+        <item>K as in &lt;b&gt;c&lt;/b&gt;at</item>
+        <item>L as in &lt;b&gt;l&lt;/b&gt;eaf</item>
+        <item>M as in &lt;b&gt;m&lt;/b&gt;an</item>
+        <item>N as in &lt;b&gt;n&lt;/b&gt;o</item>
+        <item>NG as in si&lt;b&gt;ng&lt;/b&gt;</item>
+        <item>P as in &lt;b&gt;p&lt;/b&gt;en</item>
+        <item>R as in &lt;b&gt;r&lt;/b&gt;ed</item>
+        <item>S as in &lt;b&gt;s&lt;/b&gt;un</item>
+        <item>SH as in &lt;b&gt;sh&lt;/b&gt;oe</item>
+        <item>T as in &lt;b&gt;t&lt;/b&gt;op</item>
+        <item>TH as in &lt;b&gt;th&lt;/b&gt;ink</item>
+        <item>V as in &lt;b&gt;v&lt;/b&gt;an</item>
+        <item>W as in &lt;b&gt;w&lt;/b&gt;et</item>
+        <item>Y as in &lt;b&gt;y&lt;/b&gt;es</item>
+        <item>Z as in &lt;b&gt;z&lt;/b&gt;oo</item>
+        <item>ZH as in mea&lt;b&gt;s&lt;/b&gt;ure</item>
+    </string-array>
+
+    <!-- Custom pronunciations English X-SAMPA reference, intentionally untranslated -->
+    <string-array name="settings_pronunciations_xsampa_help" translatable="false">
+        <item>Spaces and dots are ignored. Put \" before a stressed syllable and \% before a secondary stress, : after a vowel for a long vowel, and ` after a vowel for an r-colored vowel. Narra is pronounced \"nE:r@</item>
+        <item> </item>
+        <item>Vowels:</item>
+        <item>3 as in b&lt;b&gt;ir&lt;/b&gt;d in British English</item>
+        <item>\@ as in &lt;b&gt;a&lt;/b&gt;bout</item>
+        <item>\@U as in g&lt;b&gt;o&lt;/b&gt; in British English</item>
+        <item>\@` as in bett&lt;b&gt;er&lt;/b&gt; in American English</item>
+        <item>a as in h&lt;b&gt;i&lt;/b&gt;de in some American English</item>
+        <item>aI as in h&lt;b&gt;i&lt;/b&gt;de in British and most American English</item>
+        <item>aU as in c&lt;b&gt;ow&lt;/b&gt;</item>
+        <item>A as in f&lt;b&gt;a&lt;/b&gt;ther</item>
+        <item>eI as in s&lt;b&gt;ay&lt;/b&gt;</item>
+        <item>e@ as in squ&lt;b&gt;are&lt;/b&gt; in British English</item>
+        <item>E as in b&lt;b&gt;e&lt;/b&gt;d</item>
+        <item>i as in s&lt;b&gt;ee&lt;/b&gt;</item>
+        <item>I as in s&lt;b&gt;i&lt;/b&gt;t</item>
+        <item>I@ as in n&lt;b&gt;ear&lt;/b&gt; in British English</item>
+        <item>o as in g&lt;b&gt;o&lt;/b&gt; in some American accents</item>
+        <item>oU as in g&lt;b&gt;o&lt;/b&gt; in most American English</item>
+        <item>O as in th&lt;b&gt;ou&lt;/b&gt;ght in British English</item>
+        <item>OI as in b&lt;b&gt;oy&lt;/b&gt;</item>
+        <item>Q as in l&lt;b&gt;o&lt;/b&gt;t in British English</item>
+        <item>u as in bl&lt;b&gt;ue&lt;/b&gt;</item>
+        <item>U as in b&lt;b&gt;oo&lt;/b&gt;k</item>
+        <item>U@ as in c&lt;b&gt;ure&lt;/b&gt; in British English</item>
+        <item>V as in c&lt;b&gt;u&lt;/b&gt;p</item>
+        <item>\{ as in c&lt;b&gt;a&lt;/b&gt;t</item>
+        <item> </item>
+        <item>Consonants:</item>
+        <item>b as in &lt;b&gt;b&lt;/b&gt;at</item>
+        <item>d as in &lt;b&gt;d&lt;/b&gt;og</item>
+        <item>dZ as in &lt;b&gt;j&lt;/b&gt;ump</item>
+        <item>D as in &lt;b&gt;th&lt;/b&gt;is</item>
+        <item>f as in &lt;b&gt;f&lt;/b&gt;an</item>
+        <item>g as in &lt;b&gt;g&lt;/b&gt;o</item>
+        <item>h as in &lt;b&gt;h&lt;/b&gt;at</item>
+        <item>j as in &lt;b&gt;y&lt;/b&gt;es</item>
+        <item>k as in &lt;b&gt;c&lt;/b&gt;at</item>
+        <item>l as in &lt;b&gt;l&lt;/b&gt;eaf</item>
+        <item>m as in &lt;b&gt;m&lt;/b&gt;an</item>
+        <item>n as in &lt;b&gt;n&lt;/b&gt;o</item>
+        <item>N as in si&lt;b&gt;ng&lt;/b&gt;</item>
+        <item>p as in &lt;b&gt;p&lt;/b&gt;en</item>
+        <item>r as in &lt;b&gt;r&lt;/b&gt;ed</item>
+        <item>s as in &lt;b&gt;s&lt;/b&gt;un</item>
+        <item>S as in &lt;b&gt;sh&lt;/b&gt;oe</item>
+        <item>t as in &lt;b&gt;t&lt;/b&gt;op</item>
+        <item>tS as in &lt;b&gt;ch&lt;/b&gt;eese</item>
+        <item>T as in &lt;b&gt;th&lt;/b&gt;ink</item>
+        <item>v as in &lt;b&gt;v&lt;/b&gt;an</item>
+        <item>w as in &lt;b&gt;w&lt;/b&gt;et</item>
+        <item>z as in &lt;b&gt;z&lt;/b&gt;oo</item>
+        <item>Z as in mea&lt;b&gt;s&lt;/b&gt;ure</item>
     </string-array>
 
     <!-- Feed Articles Screen -->

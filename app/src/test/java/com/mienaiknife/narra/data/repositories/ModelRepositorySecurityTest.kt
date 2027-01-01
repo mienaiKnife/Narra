@@ -20,6 +20,7 @@ import androidx.work.WorkManager
 import com.mienaiknife.narra.data.local.dao.TtsModelDao
 import com.mienaiknife.narra.domain.NarraError
 import com.mienaiknife.narra.domain.models.CustomPronunciation
+import com.mienaiknife.narra.domain.models.PronunciationNotation
 import com.mienaiknife.narra.domain.repository.CustomPronunciationRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
@@ -130,8 +131,18 @@ class ModelRepositorySecurityTest {
         lexicon.writeText("hello || h ə lˈ o ʊ\n")
 
         pronunciations.entries = listOf(
-            CustomPronunciation(word = "Hello", arpabet = "HH AH0 L OW1"),
-            CustomPronunciation(word = "Narra", arpabet = "N AA1 R AH0"),
+            CustomPronunciation(
+                word = "Hello",
+                input = "HH AH0 L OW1",
+                notation = PronunciationNotation.ARPABET,
+                ipa = "h ə l ˈ o ʊ",
+            ),
+            CustomPronunciation(
+                word = "Narra",
+                input = "N AA1 R AH0",
+                notation = PronunciationNotation.ARPABET,
+                ipa = "n ˈ ɑː ɹ ə",
+            ),
         )
 
         val merged = File(requireNotNull(repository.ensureLexiconAvailable("en-US")))
@@ -148,7 +159,7 @@ class ModelRepositorySecurityTest {
         assertEquals(newWord, lines.last())
         assertTrue(
             "the revision must be recorded in the marker",
-            lines.first().startsWith("# Narra lexicon supplement v${LexiconSupplement.VERSION} arpabet-"),
+            lines.first().startsWith("# Narra lexicon supplement v${LexiconSupplement.VERSION} pronunciation-"),
         )
     }
 
@@ -158,7 +169,14 @@ class ModelRepositorySecurityTest {
         lexicon.parentFile?.mkdirs()
         lexicon.writeText("hello || h ə lˈ o ʊ\n")
 
-        pronunciations.entries = listOf(CustomPronunciation(word = "Narra", arpabet = "N AA1 R AH0"))
+        pronunciations.entries = listOf(
+            CustomPronunciation(
+                word = "Narra",
+                input = "N AA1 R AH0",
+                notation = PronunciationNotation.ARPABET,
+                ipa = "n ˈ ɑː ɹ ə",
+            ),
+        )
         val withOverride = File(requireNotNull(repository.ensureLexiconAvailable("en-US")))
         assertTrue(withOverride.readText().contains("narra || n ˈ ɑː ɹ ə"))
 

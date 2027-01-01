@@ -55,6 +55,8 @@ changing the relevant area.
   in the downloaded lexicon, merged into a patched copy at runtime, and the downloaded base stays
   recoverable. User pronunciations are a separate, small, user-owned layer appended after the
   built-in supplement; the downloaded base is never modified and user entries win by last-wins. The
+  editor accepts American English ARPAbet or English X-SAMPA and stores canonical IPA; entries are
+  language-scoped with per-accent pronunciations deferred. The
   2.x frontend silently drops words the lexicon lacks, so the OOV pass
   (`SpeechTextPreparer` + `LexiconIndex`) must stay in front of synthesis to keep unknown words
   audible. For models that accept `GenerationConfig.phonemeCodepoints`, `PhonemePlanner` resolves

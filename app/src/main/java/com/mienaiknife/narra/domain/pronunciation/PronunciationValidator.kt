@@ -15,6 +15,7 @@
  */
 package com.mienaiknife.narra.domain.pronunciation
 
+import com.mienaiknife.narra.domain.models.PronunciationNotation
 import java.text.Normalizer
 import java.util.Locale
 
@@ -25,6 +26,9 @@ import java.util.Locale
  * lowercase, NFC) and internal whitespace is collapsed so multi-word entries match the frontend's
  * single-space phrase keys. Punctuation and digits are rejected because `SpeechTextNormalizer`
  * expands or replaces them before synthesis, so an entry containing them could never match.
+ *
+ * The pronunciation is converted to canonical IPA using [PronunciationNotation]: American English
+ * ARPAbet via [ArpabetToIpa] or English X-SAMPA via [XsampaToIpa].
  */
 object PronunciationValidator {
     /** Words longer than this are almost certainly pasted text, not a pronunciation entry. */
@@ -52,30 +56,58 @@ object PronunciationValidator {
         EMPTY_PRONUNCIATION,
         UNKNOWN_SYMBOL,
         STRESS_ON_CONSONANT,
+        STRESS_WITHOUT_VOWEL,
         TOO_MANY_SYMBOLS,
     }
 
-    fun validate(word: String, arpabet: String): Result {
+    fun validate(
+        word: String,
+        pronunciation: String,
+        notation: PronunciationNotation,
+    ): Result {
         val normalizedWord = normalizeWord(word)
             ?: return Result.Invalid(wordError(word))
 
-        return when (val converted = ArpabetToIpa.convert(arpabet)) {
-            is ArpabetToIpa.Result.Success -> Result.Valid(
-                word = collapseWhitespace(word),
-                normalizedWord = normalizedWord,
-                ipa = converted.ipa,
-            )
-
-            is ArpabetToIpa.Result.Failure -> Result.Invalid(
-                error = when (converted.reason) {
-                    ArpabetToIpa.Error.EMPTY -> Error.EMPTY_PRONUNCIATION
-                    ArpabetToIpa.Error.TOO_MANY_SYMBOLS -> Error.TOO_MANY_SYMBOLS
-                    ArpabetToIpa.Error.UNKNOWN_SYMBOL -> Error.UNKNOWN_SYMBOL
-                    ArpabetToIpa.Error.STRESS_ON_CONSONANT -> Error.STRESS_ON_CONSONANT
-                },
-                detail = converted.token,
-            )
+        return when (notation) {
+            PronunciationNotation.ARPABET -> validateArpabet(word, normalizedWord, pronunciation)
+            PronunciationNotation.XSAMPA -> validateXsampa(word, normalizedWord, pronunciation)
         }
+    }
+
+    private fun validateArpabet(word: String, normalizedWord: String, input: String): Result = when (val converted = ArpabetToIpa.convert(input)) {
+        is ArpabetToIpa.Result.Success -> Result.Valid(
+            word = collapseWhitespace(word),
+            normalizedWord = normalizedWord,
+            ipa = converted.ipa,
+        )
+
+        is ArpabetToIpa.Result.Failure -> Result.Invalid(
+            error = when (converted.reason) {
+                ArpabetToIpa.Error.EMPTY -> Error.EMPTY_PRONUNCIATION
+                ArpabetToIpa.Error.TOO_MANY_SYMBOLS -> Error.TOO_MANY_SYMBOLS
+                ArpabetToIpa.Error.UNKNOWN_SYMBOL -> Error.UNKNOWN_SYMBOL
+                ArpabetToIpa.Error.STRESS_ON_CONSONANT -> Error.STRESS_ON_CONSONANT
+            },
+            detail = converted.token,
+        )
+    }
+
+    private fun validateXsampa(word: String, normalizedWord: String, input: String): Result = when (val converted = XsampaToIpa.convert(input)) {
+        is XsampaToIpa.Result.Success -> Result.Valid(
+            word = collapseWhitespace(word),
+            normalizedWord = normalizedWord,
+            ipa = converted.ipa,
+        )
+
+        is XsampaToIpa.Result.Failure -> Result.Invalid(
+            error = when (converted.reason) {
+                XsampaToIpa.Error.EMPTY -> Error.EMPTY_PRONUNCIATION
+                XsampaToIpa.Error.TOO_MANY_SYMBOLS -> Error.TOO_MANY_SYMBOLS
+                XsampaToIpa.Error.UNKNOWN_SYMBOL -> Error.UNKNOWN_SYMBOL
+                XsampaToIpa.Error.STRESS_WITHOUT_VOWEL -> Error.STRESS_WITHOUT_VOWEL
+            },
+            detail = converted.token,
+        )
     }
 
     /** Returns the normalized lexicon key, or `null` when [raw] cannot be a word. */

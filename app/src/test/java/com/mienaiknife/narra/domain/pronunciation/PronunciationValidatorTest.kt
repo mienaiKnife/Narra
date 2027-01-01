@@ -15,14 +15,19 @@
  */
 package com.mienaiknife.narra.domain.pronunciation
 
+import com.mienaiknife.narra.domain.models.PronunciationNotation
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PronunciationValidatorTest {
-    private fun valid(word: String, arpabet: String): PronunciationValidator.Result.Valid {
-        val result = PronunciationValidator.validate(word, arpabet)
+    private fun valid(
+        word: String,
+        pronunciation: String,
+        notation: PronunciationNotation = PronunciationNotation.ARPABET,
+    ): PronunciationValidator.Result.Valid {
+        val result = PronunciationValidator.validate(word, pronunciation, notation)
         assertTrue(
             "expected a valid result for \"$word\" but was $result",
             result is PronunciationValidator.Result.Valid,
@@ -30,8 +35,12 @@ class PronunciationValidatorTest {
         return result as PronunciationValidator.Result.Valid
     }
 
-    private fun invalid(word: String, arpabet: String): PronunciationValidator.Result.Invalid {
-        val result = PronunciationValidator.validate(word, arpabet)
+    private fun invalid(
+        word: String,
+        pronunciation: String,
+        notation: PronunciationNotation = PronunciationNotation.ARPABET,
+    ): PronunciationValidator.Result.Invalid {
+        val result = PronunciationValidator.validate(word, pronunciation, notation)
         assertTrue(
             "expected an invalid result for \"$word\" but was $result",
             result is PronunciationValidator.Result.Invalid,
@@ -174,6 +183,37 @@ class PronunciationValidatorTest {
         assertEquals("B1", stress.detail)
 
         val tooMany = invalid("hello", List(ArpabetToIpa.MAX_TOKENS + 1) { "K" }.joinToString(" "))
+        assertEquals(PronunciationValidator.Error.TOO_MANY_SYMBOLS, tooMany.error)
+        assertNull(tooMany.detail)
+    }
+
+    @Test
+    fun `xsampa validates and converts using the selected notation`() {
+        val result = valid("Narra", "\"nA:r\\@", PronunciationNotation.XSAMPA)
+
+        assertEquals("Narra", result.word)
+        assertEquals("narra", result.normalizedWord)
+        assertEquals("n ˈ ɑː ɹ ə", result.ipa)
+        assertEquals(
+            "w ˈ ɔː t ə",
+            valid("water", "\"wO:t@", PronunciationNotation.XSAMPA).ipa,
+        )
+    }
+
+    @Test
+    fun `xsampa rejects unknown symbols and misplaced stress`() {
+        val unknown = invalid("hello", "\"h2loU", PronunciationNotation.XSAMPA)
+        assertEquals(PronunciationValidator.Error.UNKNOWN_SYMBOL, unknown.error)
+        assertEquals("2", unknown.detail)
+
+        val stress = invalid("hello", "\"hEloU\"", PronunciationNotation.XSAMPA)
+        assertEquals(PronunciationValidator.Error.STRESS_WITHOUT_VOWEL, stress.error)
+
+        val tooMany = invalid(
+            "hello",
+            List(XsampaToIpa.MAX_TOKENS + 1) { "k" }.joinToString(""),
+            PronunciationNotation.XSAMPA,
+        )
         assertEquals(PronunciationValidator.Error.TOO_MANY_SYMBOLS, tooMany.error)
         assertNull(tooMany.detail)
     }

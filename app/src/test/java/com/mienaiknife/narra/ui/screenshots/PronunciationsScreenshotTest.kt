@@ -19,6 +19,7 @@ import app.cash.paparazzi.DeviceConfig
 import app.cash.paparazzi.Paparazzi
 import com.mienaiknife.narra.domain.TtsState
 import com.mienaiknife.narra.domain.models.CustomPronunciation
+import com.mienaiknife.narra.domain.models.PronunciationNotation
 import com.mienaiknife.narra.ui.screens.PronunciationEditorDialog
 import com.mienaiknife.narra.ui.screens.PronunciationsSettingsContent
 import com.mienaiknife.narra.ui.viewmodels.PronunciationsUiState
@@ -33,9 +34,24 @@ class PronunciationsScreenshotTest {
         )
 
     private val entries = listOf(
-        CustomPronunciation(word = "kokoro", arpabet = "K OW0 K AO1 R OW0"),
-        CustomPronunciation(word = "narra", arpabet = "N AA1 R AH0"),
-        CustomPronunciation(word = "sherpa", arpabet = "SH ER1 P AH0"),
+        CustomPronunciation(
+            word = "kokoro",
+            input = "K OW0 K AO1 R OW0",
+            notation = PronunciationNotation.ARPABET,
+            ipa = "k o ʊ k ˈ ɔː ɹ o ʊ",
+        ),
+        CustomPronunciation(
+            word = "narra",
+            input = "N AA1 R AH0",
+            notation = PronunciationNotation.ARPABET,
+            ipa = "n ˈ ɑː ɹ ə",
+        ),
+        CustomPronunciation(
+            word = "sherpa",
+            input = "SH ER1 P AH0",
+            notation = PronunciationNotation.ARPABET,
+            ipa = "ʃ ˈ ɜː p ə",
+        ),
     )
 
     @Test
@@ -45,7 +61,7 @@ class PronunciationsScreenshotTest {
                 PronunciationsSettingsContent(
                     uiState = PronunciationsUiState(engineState = TtsState.Ready),
                     onBack = {},
-                    onSave = { _, _, _ -> },
+                    onSave = { _, _, _, _ -> },
                     onDelete = {},
                     onPreview = {},
                 )
@@ -63,7 +79,7 @@ class PronunciationsScreenshotTest {
                         engineState = TtsState.Ready,
                     ),
                     onBack = {},
-                    onSave = { _, _, _ -> },
+                    onSave = { _, _, _, _ -> },
                     onDelete = {},
                     onPreview = {},
                 )
@@ -81,7 +97,7 @@ class PronunciationsScreenshotTest {
                         engineState = TtsState.Ready,
                     ),
                     onBack = {},
-                    onSave = { _, _, _ -> },
+                    onSave = { _, _, _, _ -> },
                     onDelete = {},
                     onPreview = {},
                 )
@@ -96,7 +112,7 @@ class PronunciationsScreenshotTest {
                 PronunciationEditorDialog(
                     initialEntry = null,
                     onDismiss = {},
-                    onSave = { _, _ -> },
+                    onSave = { _, _, _ -> },
                 )
             }
         }

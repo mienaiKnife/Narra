@@ -19,6 +19,7 @@ import android.content.Context
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.mienaiknife.narra.domain.models.CustomPronunciation
+import com.mienaiknife.narra.domain.models.PronunciationNotation
 import com.mienaiknife.narra.domain.pronunciation.PronunciationValidator
 import com.mienaiknife.narra.domain.repository.CustomPronunciationRepository
 import com.mienaiknife.narra.utils.Log
@@ -116,7 +117,9 @@ constructor(
      * as well as in the ViewModel so no caller can persist a line the lexicon cannot use.
      */
     private fun prepare(entry: CustomPronunciation): Result<PreparedEntry> {
-        val validated = when (val result = PronunciationValidator.validate(entry.word, entry.arpabet)) {
+        val validated = when (
+            val result = PronunciationValidator.validate(entry.word, entry.input, entry.notation)
+        ) {
             is PronunciationValidator.Result.Valid -> result
             is PronunciationValidator.Result.Invalid -> {
                 val detail = result.detail?.let { " ($it)" }.orEmpty()
@@ -132,7 +135,9 @@ constructor(
             PreparedEntry(
                 word = validated.word,
                 normalizedWord = validated.normalizedWord,
-                arpabet = entry.arpabet.trim(),
+                ipa = validated.ipa,
+                input = entry.input.trim(),
+                notation = entry.notation,
                 language = entry.language.ifBlank { CustomPronunciation.DEFAULT_LANGUAGE },
             ),
         )
@@ -160,7 +165,7 @@ constructor(
                 return@edit
             }
             prefs[customPronunciationsKey] = CustomPronunciationDocument(
-                version = document.version,
+                version = CustomPronunciationDocument.CURRENT_VERSION,
                 entries = entries,
             ).encode()
         }
@@ -182,12 +187,16 @@ constructor(
     private data class PreparedEntry(
         val word: String,
         val normalizedWord: String,
-        val arpabet: String,
+        val ipa: String,
+        val input: String,
+        val notation: PronunciationNotation,
         val language: String,
     ) {
         fun toEntry(): CustomPronunciationEntry = CustomPronunciationEntry(
             word = word,
-            arpabet = arpabet,
+            ipa = ipa,
+            input = input,
+            notation = notation.storageName,
             language = language,
         )
     }
@@ -210,7 +219,7 @@ constructor(
                 }
 
                 prefs[customPronunciationsKey] = CustomPronunciationDocument(
-                    version = document.version,
+                    version = CustomPronunciationDocument.CURRENT_VERSION,
                     entries = remaining,
                 ).encode()
             }

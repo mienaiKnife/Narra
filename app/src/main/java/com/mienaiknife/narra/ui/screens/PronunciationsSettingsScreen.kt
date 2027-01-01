@@ -28,11 +28,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
@@ -41,6 +45,10 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenu
+import androidx.compose.material3.ExposedDropdownMenuAnchorType
+import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -56,22 +64,30 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.fromHtml
+import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.tooling.preview.PreviewLightDark
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.rememberNavController
 import com.mienaiknife.narra.R
 import com.mienaiknife.narra.domain.TtsState
 import com.mienaiknife.narra.domain.models.CustomPronunciation
+import com.mienaiknife.narra.domain.models.PronunciationNotation
 import com.mienaiknife.narra.domain.pronunciation.PronunciationValidator
 import com.mienaiknife.narra.ui.components.BottomNavBar
 import com.mienaiknife.narra.ui.components.NarraContentRow
+import com.mienaiknife.narra.ui.components.NarraDropdownMenuItem
+import com.mienaiknife.narra.ui.components.NarraScrollbar
 import com.mienaiknife.narra.ui.components.NarraTextFieldShape
 import com.mienaiknife.narra.ui.components.SettingsScaffold
 import com.mienaiknife.narra.ui.components.SettingsSectionLabel
@@ -82,7 +98,7 @@ import com.mienaiknife.narra.ui.viewmodels.PronunciationsUiState
 import com.mienaiknife.narra.ui.viewmodels.PronunciationsViewModel
 import com.mienaiknife.narra.ui.viewmodels.toUiText
 
-/** Validation errors that belong to the word field rather than the ARPAbet field. */
+/** Validation errors that belong to the word field rather than the pronunciation field. */
 private val WORD_VALIDATION_ERRORS = setOf(
     PronunciationValidator.Error.EMPTY_WORD,
     PronunciationValidator.Error.WORD_TOO_LONG,
@@ -107,7 +123,7 @@ fun PronunciationsSettingsScreen(
     PronunciationsSettingsContent(
         uiState = uiState,
         onBack = onBack,
-        onSave = { word, arpabet, original -> viewModel.save(word, arpabet, original) },
+        onSave = { word, input, notation, original -> viewModel.save(word, input, notation, original) },
         onDelete = viewModel::delete,
         onPreview = viewModel::preview,
     )
@@ -117,7 +133,7 @@ fun PronunciationsSettingsScreen(
 fun PronunciationsSettingsContent(
     uiState: PronunciationsUiState,
     onBack: () -> Unit,
-    onSave: (String, String, CustomPronunciation?) -> Unit,
+    onSave: (String, String, PronunciationNotation, CustomPronunciation?) -> Unit,
     onDelete: (CustomPronunciation) -> Unit,
     onPreview: (CustomPronunciation) -> Unit,
     modifier: Modifier = Modifier,
@@ -131,8 +147,8 @@ fun PronunciationsSettingsContent(
         PronunciationEditorDialog(
             initialEntry = editorEntry,
             onDismiss = { showEditor = false },
-            onSave = { word, arpabet ->
-                onSave(word, arpabet, editorEntry)
+            onSave = { word, input, notation ->
+                onSave(word, input, notation, editorEntry)
                 showEditor = false
             },
         )
@@ -244,8 +260,8 @@ fun PronunciationsSettingsContent(
 /**
  * One saved pronunciation.
  *
- * Uses [NarraContentRow] rather than a Material 3 `ListItem` because the word, ARPAbet, and IPA
- * lines make a three-line row, which `ListItem` top-aligns, leaving the padding under the text
+ * Uses [NarraContentRow] rather than a Material 3 `ListItem` because the word, input notation, and
+ * IPA lines make a three-line row, which `ListItem` top-aligns, leaving the padding under the text
  * larger than the padding above it. The content row centres the text block instead.
  */
 @Composable
@@ -258,12 +274,6 @@ private fun PronunciationListItem(
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
 
-    val ipa = remember(entry.word, entry.arpabet) {
-        when (val validated = PronunciationValidator.validate(entry.word, entry.arpabet)) {
-            is PronunciationValidator.Result.Valid -> validated.ipa
-            is PronunciationValidator.Result.Invalid -> null
-        }
-    }
     NarraContentRow(
         modifier = Modifier.clickable(role = Role.Button, onClick = onEdit),
         trailingContent = {
@@ -325,13 +335,13 @@ private fun PronunciationListItem(
             style = MaterialTheme.typography.bodyLarge,
         )
         Text(
-            text = entry.arpabet,
+            text = entry.input,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        if (ipa != null) {
+        if (entry.ipa.isNotBlank()) {
             Text(
-                text = stringResource(R.string.settings_pronunciations_ipa_preview, ipa),
+                text = stringResource(R.string.settings_pronunciations_ipa_preview, entry.ipa),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -351,28 +361,35 @@ private fun ValidationMessage(
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PronunciationEditorDialog(
     initialEntry: CustomPronunciation?,
     onDismiss: () -> Unit,
-    onSave: (String, String) -> Unit,
+    onSave: (String, String, PronunciationNotation) -> Unit,
 ) {
     var word by remember(initialEntry) { mutableStateOf(initialEntry?.word.orEmpty()) }
-    var arpabet by remember(initialEntry) { mutableStateOf(initialEntry?.arpabet.orEmpty()) }
+    var input by remember(initialEntry) { mutableStateOf(initialEntry?.input.orEmpty()) }
+    var notation by remember(initialEntry) {
+        mutableStateOf(initialEntry?.notation ?: PronunciationNotation.ARPABET)
+    }
+    var notationExpanded by remember { mutableStateOf(false) }
     var showHelp by remember { mutableStateOf(false) }
     val spacing = LocalNarraSpacing.current
 
-    val validation = remember(word, arpabet) { PronunciationValidator.validate(word, arpabet) }
+    val validation = remember(word, input, notation) {
+        PronunciationValidator.validate(word, input, notation)
+    }
     val ipa = (validation as? PronunciationValidator.Result.Valid)?.ipa
     val canSave = validation is PronunciationValidator.Result.Valid
     val invalid = validation as? PronunciationValidator.Result.Invalid
     // Do not nag about a missing pronunciation until the user has started typing one.
     val shownError = invalid?.takeIf {
         word.isNotBlank() &&
-            (it.error != PronunciationValidator.Error.EMPTY_PRONUNCIATION || arpabet.isNotBlank())
+            (it.error != PronunciationValidator.Error.EMPTY_PRONUNCIATION || input.isNotBlank())
     }
     val wordError = shownError?.takeIf { it.error in WORD_VALIDATION_ERRORS }
-    val arpabetError = shownError?.takeIf { it.error !in WORD_VALIDATION_ERRORS }
+    val pronunciationError = shownError?.takeIf { it.error !in WORD_VALIDATION_ERRORS }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -409,17 +426,58 @@ fun PronunciationEditorDialog(
                     modifier = Modifier.fillMaxWidth(),
                 )
 
+                ExposedDropdownMenuBox(
+                    expanded = notationExpanded,
+                    onExpandedChange = { notationExpanded = it },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    OutlinedTextField(
+                        value = notation.label(),
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text(stringResource(R.string.settings_pronunciations_notation)) },
+                        trailingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.ArrowDropDown,
+                                contentDescription = null,
+                            )
+                        },
+                        singleLine = true,
+                        shape = NarraTextFieldShape,
+                        colors = narraTextFieldColors(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable),
+                    )
+                    ExposedDropdownMenu(
+                        expanded = notationExpanded,
+                        onDismissRequest = { notationExpanded = false },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        PronunciationNotation.entries.forEach { option ->
+                            NarraDropdownMenuItem(
+                                label = option.label(),
+                                selected = option == notation,
+                                onClick = {
+                                    notation = option
+                                    notationExpanded = false
+                                },
+                            )
+                        }
+                    }
+                }
+
                 OutlinedTextField(
-                    value = arpabet,
-                    onValueChange = { arpabet = it },
-                    label = { Text(stringResource(R.string.settings_pronunciations_arpabet)) },
-                    placeholder = { Text(stringResource(R.string.settings_pronunciations_arpabet_placeholder)) },
+                    value = input,
+                    onValueChange = { input = it },
+                    label = { Text(stringResource(R.string.settings_pronunciations_input)) },
+                    placeholder = { Text(notation.placeholder()) },
                     singleLine = true,
-                    isError = arpabetError != null,
+                    isError = pronunciationError != null,
                     shape = NarraTextFieldShape,
                     colors = narraTextFieldColors(),
-                    supportingText = if (arpabetError != null) {
-                        { ValidationMessage(arpabetError.error, arpabetError.detail) }
+                    supportingText = if (pronunciationError != null) {
+                        { ValidationMessage(pronunciationError.error, pronunciationError.detail) }
                     } else {
                         null
                     },
@@ -430,7 +488,6 @@ fun PronunciationEditorDialog(
                     Text(
                         text = stringResource(R.string.settings_pronunciations_ipa_preview, ipa),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary,
                     )
                 }
 
@@ -438,13 +495,13 @@ fun PronunciationEditorDialog(
                     onClick = { showHelp = true },
                     contentPadding = PaddingValues(horizontal = 0.dp),
                 ) {
-                    Text(stringResource(R.string.settings_pronunciations_help))
+                    Text(notation.helpLabel())
                 }
             }
         },
         confirmButton = {
             TextButton(
-                onClick = { onSave(word, arpabet) },
+                onClick = { onSave(word, input, notation) },
                 enabled = canSave,
             ) {
                 Text(stringResource(R.string.action_save))
@@ -458,27 +515,91 @@ fun PronunciationEditorDialog(
     )
 
     if (showHelp) {
-        ArpabetHelpDialog(onDismiss = { showHelp = false })
+        PronunciationHelpDialog(
+            notation = notation,
+            onDismiss = { showHelp = false },
+        )
     }
 }
 
 @Composable
-private fun ArpabetHelpDialog(onDismiss: () -> Unit) {
-    val reference = stringArrayResource(R.array.settings_pronunciations_arpabet_help).joinToString("\n")
+private fun PronunciationNotation.label(): String = stringResource(
+    when (this) {
+        PronunciationNotation.ARPABET -> R.string.settings_pronunciations_notation_arpabet
+        PronunciationNotation.XSAMPA -> R.string.settings_pronunciations_notation_xsampa
+    },
+)
+
+@Composable
+private fun PronunciationNotation.placeholder(): String = stringResource(
+    when (this) {
+        PronunciationNotation.ARPABET -> R.string.settings_pronunciations_arpabet_placeholder
+        PronunciationNotation.XSAMPA -> R.string.settings_pronunciations_xsampa_placeholder
+    },
+)
+
+@Composable
+private fun PronunciationNotation.helpLabel(): String = stringResource(
+    when (this) {
+        PronunciationNotation.ARPABET -> R.string.settings_pronunciations_help_arpabet
+        PronunciationNotation.XSAMPA -> R.string.settings_pronunciations_help_xsampa
+    },
+)
+
+@Composable
+private fun PronunciationNotation.helpTitle(): String = stringResource(
+    when (this) {
+        PronunciationNotation.ARPABET -> R.string.settings_pronunciations_help_title_arpabet
+        PronunciationNotation.XSAMPA -> R.string.settings_pronunciations_help_title_xsampa
+    },
+)
+
+@Composable
+private fun PronunciationHelpDialog(
+    notation: PronunciationNotation,
+    onDismiss: () -> Unit,
+) {
+    val lines = stringArrayResource(
+        when (notation) {
+            PronunciationNotation.ARPABET -> R.array.settings_pronunciations_arpabet_help
+            PronunciationNotation.XSAMPA -> R.array.settings_pronunciations_xsampa_help
+        },
+    )
+    val parsedLines = remember(lines) { lines.map { AnnotatedString.fromHtml(it) } }
+    val baseStyle = MaterialTheme.typography.bodyMedium
+    val indentedStyle = baseStyle.copy(
+        textIndent = TextIndent(firstLine = 0.sp, restLine = 24.sp),
+    )
+    val listState = rememberLazyListState()
 
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        title = { Text(stringResource(R.string.settings_pronunciations_help_title)) },
+        title = { Text(notation.helpTitle()) },
         text = {
-            Text(
-                text = reference,
-                style = MaterialTheme.typography.bodySmall,
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 400.dp)
-                    .verticalScroll(rememberScrollState()),
-            )
+                    .heightIn(max = 400.dp),
+            ) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(end = 16.dp),
+                ) {
+                    itemsIndexed(parsedLines) { index, line ->
+                        Text(
+                            text = line,
+                            style = if (index == 0) baseStyle else indentedStyle,
+                        )
+                    }
+                }
+                NarraScrollbar(
+                    lazyListState = listState,
+                    modifier = Modifier.align(Alignment.CenterEnd),
+                )
+            }
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
@@ -493,9 +614,24 @@ private fun ArpabetHelpDialog(onDismiss: () -> Unit) {
 fun PronunciationsSettingsScreenPreview() {
     val navController = rememberNavController()
     val entries = listOf(
-        CustomPronunciation(word = "Narra", arpabet = "N AA1 R AH0"),
-        CustomPronunciation(word = "Sherpa", arpabet = "SH ER1 P AH0"),
-        CustomPronunciation(word = "Kokoro", arpabet = "K OW0 K AO1 R OW0"),
+        CustomPronunciation(
+            word = "Narra",
+            input = "N AA1 R AH0",
+            notation = PronunciationNotation.ARPABET,
+            ipa = "n ˈ ɑː ɹ ə",
+        ),
+        CustomPronunciation(
+            word = "Sherpa",
+            input = "SH ER1 P AH0",
+            notation = PronunciationNotation.ARPABET,
+            ipa = "ʃ ˈ ɜː p ə",
+        ),
+        CustomPronunciation(
+            word = "Kokoro",
+            input = "K OW0 K AO1 R OW0",
+            notation = PronunciationNotation.ARPABET,
+            ipa = "k o ʊ k ˈ ɔː ɹ o ʊ",
+        ),
     )
 
     NarraTheme(dynamicColor = false) {
@@ -509,7 +645,7 @@ fun PronunciationsSettingsScreenPreview() {
                         engineState = TtsState.Ready,
                     ),
                     onBack = {},
-                    onSave = { _, _, _ -> },
+                    onSave = { _, _, _, _ -> },
                     onDelete = {},
                     onPreview = {},
                 )

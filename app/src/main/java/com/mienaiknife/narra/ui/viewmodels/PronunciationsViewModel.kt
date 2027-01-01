@@ -21,6 +21,7 @@ import com.mienaiknife.narra.R
 import com.mienaiknife.narra.domain.TtsEngine
 import com.mienaiknife.narra.domain.TtsState
 import com.mienaiknife.narra.domain.models.CustomPronunciation
+import com.mienaiknife.narra.domain.models.PronunciationNotation
 import com.mienaiknife.narra.domain.pronunciation.PronunciationValidator
 import com.mienaiknife.narra.domain.repository.CustomPronunciationRepository
 import com.mienaiknife.narra.ui.UiText
@@ -84,8 +85,13 @@ class PronunciationsViewModel @Inject constructor(
         }
     }
 
-    fun save(word: String, arpabet: String, original: CustomPronunciation? = null) {
-        when (val validated = PronunciationValidator.validate(word, arpabet)) {
+    fun save(
+        word: String,
+        input: String,
+        notation: PronunciationNotation,
+        original: CustomPronunciation? = null,
+    ) {
+        when (val validated = PronunciationValidator.validate(word, input, notation)) {
             is PronunciationValidator.Result.Invalid -> {
                 _errorMessage.value = validated.error.toUiText(validated.detail)
             }
@@ -93,7 +99,9 @@ class PronunciationsViewModel @Inject constructor(
             is PronunciationValidator.Result.Valid -> {
                 val entry = CustomPronunciation(
                     word = validated.word,
-                    arpabet = arpabet.trim(),
+                    input = input.trim(),
+                    notation = notation,
+                    ipa = validated.ipa,
                     language = CustomPronunciation.DEFAULT_LANGUAGE,
                 )
                 viewModelScope.launch {

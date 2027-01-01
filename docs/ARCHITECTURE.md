@@ -35,7 +35,8 @@ Located in `data/parsing` (`HtmlParser.kt`), it is responsible for converting ra
 Manages the lifecycle of on-device AI models. It handles downloading from remote sources, local storage management, and versioning.
 
 ### `CustomPronunciationRepository`
-Stores the user's word/phrase pronunciations in the settings DataStore. The lexicon patcher appends
+Stores the user's word/phrase pronunciations in the settings DataStore with their canonical IPA and
+original input notation (American English ARPAbet or English X-SAMPA). The lexicon patcher appends
 them to the merged Sherpa-ONNX lexicon, and the pronunciation settings screen reads and edits them;
 see [TTS_ENGINES.md#custom-pronunciations](TTS_ENGINES.md#custom-pronunciations).
 
