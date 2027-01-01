@@ -160,14 +160,14 @@
     <string name="settings_pronunciations_edit">Edit pronunciation</string>
     <string name="settings_pronunciations_word">Word or phrase</string>
     <string name="settings_pronunciations_notation">Notation</string>
-    <string name="settings_pronunciations_notation_arpabet">ARPAbet - American English</string>
+    <string name="settings_pronunciations_notation_arpabet">ARPAbet (American English only)</string>
     <string name="settings_pronunciations_notation_xsampa">X-SAMPA</string>
     <string name="settings_pronunciations_input">Pronunciation</string>
     <!-- The stress digits and X-SAMPA symbols are intentional notation, not misspellings. -->
     <string name="settings_pronunciations_ipa_preview">IPA: %1$s</string>
     <string name="settings_pronunciations_help_arpabet">ARPAbet help</string>
     <string name="settings_pronunciations_help_xsampa">X-SAMPA help</string>
-    <string name="settings_pronunciations_help_title_arpabet">ARPAbet reference, American English</string>
+    <string name="settings_pronunciations_help_title_arpabet">ARPAbet reference</string>
     <string name="settings_pronunciations_help_title_xsampa">X-SAMPA reference</string>
     <string name="settings_pronunciations_delete_title">Delete pronunciation?</string>
     <string name="settings_pronunciations_delete_message">Remove the custom pronunciation for %1$s?</string>
