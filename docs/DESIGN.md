@@ -458,9 +458,11 @@ row; a hand-rolled switch loses the whole-row `Role.Switch` target and drifts fr
 - sliders use `SettingsSliderRow`, which owns the label/description rhythm and the primary over
   `primaryContainer` track;
 - dropdown rows use `SettingDropDownItem` (current value in `primary`, radio buttons in the menu) and
-  expose `enabled` for engine-initializing states. Every single-select menu — rows and the compact
-  filters below — marks its options with `NarraDropdownMenuItem`, so there is one dropdown
-  vocabulary, not two;
+  expose `enabled` for engine-initializing states. The current value is capped to the space left
+  beside the title (reserving at least a third of the row when the title itself is very long) and
+  wraps on the trailing edge instead of squeezing the title, including with OpenDyslexic3. Every
+  single-select menu — rows and the compact filters below — marks its options with
+  `NarraDropdownMenuItem`, so there is one dropdown vocabulary, not two;
 - a filter that belongs to a list (the Voices language filter) is not a setting row: it is transient
   view state, so it stays on its section heading as the trailing control instead of taking a row of
   its own. Its trigger is a `TextButton` in `bodyLarge` `primary` with an `ArrowDropDown` icon and
@@ -498,10 +500,14 @@ result navigates to it.
 
 The standard icon + title + subtitle row used by Settings, About, and Licenses. It applies
 `bodyLarge`/`bodyMedium`, a 24 dp leading icon, a transparent container, and `Role.Button` for
-clickable rows. The leading icon gets its side spacing from Material 3 `ListItem`'s own
-`LeadingContentEndPadding` (16 dp), so the 16 dp screen inset and the icon-to-text gap match; do not
-add padding to the icon. Rows with richer content (progress bars, multiple supporting lines, inline
-icon buttons) use [`NarraContentRow`](#narracontentrow) and the same text styles.
+clickable rows. It lays out its slots directly instead of using Material 3 `ListItem`, because
+`ListItem` classifies a wrapped supporting line as a three-line row and top-aligns its leading and
+trailing content; this row keeps the icon and text block vertically centred however many lines the
+subtitle wraps to, including with OpenDyslexic3. It keeps the 16 dp screen inset, the 16 dp
+icon-to-text gap (`layoutGap`), `rowVertical` vertical padding, and the 56 dp one-line / 72 dp
+two-line minimum heights. Do not add padding to the icon. Rows with richer content (progress bars,
+multiple supporting lines, inline icon buttons) use [`NarraContentRow`](#narracontentrow) and the
+same text styles.
 
 ### `NarraContentRow`
 
@@ -781,9 +787,10 @@ runs `verifyPaparazziDebug`; a changed or missing image fails the build.
 - **Use immutable state and callbacks.** Snapshot the `*Content` composable with fake data. Do not
   snapshot a Hilt-backed screen.
 - **Wrap the content in a Surface.** Use the shared `SnapshotSurface` helper in the screenshot test
-  source set, which applies `NarraTheme(darkTheme = ..., dynamicColor = false)`, fills the size, and
-  paints `MaterialTheme.colorScheme.background`. Without it, light-theme content can render against
-  Paparazzi's raw canvas instead of the app background. Do not define per-file copies.
+  source set, which applies `NarraTheme(darkTheme = ..., dynamicColor = false, fontFamily = ...)`,
+  fills the size, and paints `MaterialTheme.colorScheme.background`. Without it, light-theme content
+  can render against Paparazzi's raw canvas instead of the app background. Do not define per-file
+  copies.
 - **Keep snapshots deterministic.** No clocks, network, random values, animations, or real
   `ViewModel`s. Use fixed sample articles and fixed timestamps.
 - **Review the PNG diff before recording.** A screenshot update is a visual change and should be

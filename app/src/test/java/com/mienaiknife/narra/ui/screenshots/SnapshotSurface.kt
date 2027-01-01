@@ -20,18 +20,21 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
 import com.mienaiknife.narra.ui.theme.NarraTheme
 
 /**
  * The shared Paparazzi surface: deterministic theme, no dynamic color, and the app background so
- * light-theme content never renders against Paparazzi's raw canvas.
+ * light-theme content never renders against Paparazzi's raw canvas. Pass [fontFamily] to render
+ * typography variants such as OpenDyslexic3.
  */
 @Composable
 internal fun SnapshotSurface(
     darkTheme: Boolean = false,
+    fontFamily: FontFamily = FontFamily.Default,
     content: @Composable () -> Unit,
 ) {
-    NarraTheme(darkTheme = darkTheme, dynamicColor = false) {
+    NarraTheme(darkTheme = darkTheme, dynamicColor = false, fontFamily = fontFamily) {
         Surface(
             modifier = Modifier.fillMaxSize(),
             color = MaterialTheme.colorScheme.background,

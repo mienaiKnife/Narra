@@ -17,6 +17,7 @@ package com.mienaiknife.narra.ui.components
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -42,9 +43,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import com.mienaiknife.narra.ui.theme.LocalNarraSpacing
+import kotlin.math.roundToInt
 
 /**
  * The single switch styling for the app. Keeping the colors here means a toggle looks the same in
@@ -266,6 +274,12 @@ fun NarraDropdownMenuItem(
 }
 
 /**
+ * Minimum share of the row reserved for the current value when the title itself is long. Without
+ * it a title wider than the row would leave the value with no room to wrap into.
+ */
+private const val MIN_VALUE_WIDTH_FRACTION = 1f / 3f
+
+/**
  * A settings row that shows the current value in [MaterialTheme.colorScheme.primary] and opens a
  * radio menu with the alternatives.
  */
@@ -282,6 +296,17 @@ fun <T> SettingDropDownItem(
 ) {
     var expanded by remember { mutableStateOf(false) }
     val spacing = LocalNarraSpacing.current
+    val density = LocalDensity.current
+    val textMeasurer = rememberTextMeasurer()
+    val bodyLargeStyle = MaterialTheme.typography.bodyLarge
+    val valueText = optionLabel(selectedValue)
+    val titleNaturalWidth = remember(title, bodyLargeStyle, textMeasurer, density) {
+        textMeasurer.measure(AnnotatedString(title), bodyLargeStyle).size.width
+    }
+    val valueNaturalWidth = remember(valueText, bodyLargeStyle, textMeasurer, density) {
+        textMeasurer.measure(AnnotatedString(valueText), bodyLargeStyle).size.width
+    }
+    val inlineGapPx = with(density) { spacing.inlineGap.roundToPx() }
 
     Column(
         modifier = modifier
@@ -289,33 +314,58 @@ fun <T> SettingDropDownItem(
             .clickable(enabled = enabled, role = Role.Button) { expanded = true }
             .padding(vertical = spacing.rowVertical),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(end = spacing.inlineGap),
-                verticalArrangement = Arrangement.spacedBy(LocalNarraSpacing.current.itemVertical),
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.bodyLarge,
-                )
-                if (subtitle != null) {
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            // Cap the value to the space left beside the title so a long value wraps rather than
+            // squeezing the title, while values that fit keep their natural width.
+            val valueMaxWidthPx = if (constraints.maxWidth == Constraints.Infinity) {
+                constraints.maxWidth
+            } else {
+                (constraints.maxWidth - titleNaturalWidth - inlineGapPx)
+                    .coerceAtLeast((constraints.maxWidth * MIN_VALUE_WIDTH_FRACTION).roundToInt())
+                    .coerceAtMost(constraints.maxWidth)
             }
-            Text(
-                text = optionLabel(selectedValue),
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.primary,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = spacing.inlineGap),
+                    verticalArrangement = Arrangement.spacedBy(
+                        LocalNarraSpacing.current.itemVertical,
+                    ),
+                ) {
+                    Text(
+                        text = title,
+                        style = bodyLargeStyle,
+                    )
+                    if (subtitle != null) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                Text(
+                    text = valueText,
+                    style = bodyLargeStyle,
+                    color = MaterialTheme.colorScheme.primary,
+                    textAlign = if (valueNaturalWidth > valueMaxWidthPx) {
+                        TextAlign.End
+                    } else {
+                        TextAlign.Start
+                    },
+                    modifier = Modifier.layout { measurable, constraints ->
+                        val maxValueWidth = valueMaxWidthPx.coerceAtMost(constraints.maxWidth)
+                        val placeable = measurable.measure(
+                            constraints.copy(maxWidth = maxValueWidth),
+                        )
+                        layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+                    },
+                )
+            }
         }
 
         DropdownMenu(

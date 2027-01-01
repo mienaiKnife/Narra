@@ -37,6 +37,7 @@ import com.mienaiknife.narra.ui.screens.PlaybackSettingsContent
 import com.mienaiknife.narra.ui.screens.QueueScreenContent
 import com.mienaiknife.narra.ui.screens.SettingsScreen
 import com.mienaiknife.narra.ui.screens.UserInterfaceSettingsContent
+import com.mienaiknife.narra.ui.theme.OpenDyslexic3
 import com.mienaiknife.narra.ui.theme.ThemeUiState
 import com.mienaiknife.narra.ui.viewmodels.DownloadsSettingsUiState
 import com.mienaiknife.narra.ui.viewmodels.FeedArticlesUiState
@@ -371,6 +372,21 @@ class ScreenshotTest {
     fun settingsScreen_Dark() {
         paparazzi.snapshot {
             SnapshotSurface(darkTheme = true) {
+                SettingsScreen(
+                    onNavigateToUserInterface = {},
+                    onNavigateToPlayback = {},
+                    onNavigateToVoices = {},
+                    onNavigateToDownloads = {},
+                    onNavigateToAbout = {},
+                )
+            }
+        }
+    }
+
+    @Test
+    fun settingsScreen_OpenDyslexic() {
+        paparazzi.snapshot {
+            SnapshotSurface(fontFamily = OpenDyslexic3) {
                 SettingsScreen(
                     onNavigateToUserInterface = {},
                     onNavigateToPlayback = {},

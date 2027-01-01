@@ -24,6 +24,7 @@ import com.mienaiknife.narra.domain.models.VoiceGender
 import com.mienaiknife.narra.domain.models.VoiceProfile
 import com.mienaiknife.narra.domain.models.VoiceQuality
 import com.mienaiknife.narra.ui.screens.VoicesSettingsContent
+import com.mienaiknife.narra.ui.theme.OpenDyslexic3
 import com.mienaiknife.narra.ui.viewmodels.VoicesSettingsUiState
 import org.junit.Rule
 import org.junit.Test
@@ -84,6 +85,37 @@ class VoicesSettingsScreenshotTest {
     fun voicesSettings_Vits() {
         paparazzi.snapshot {
             SnapshotSurface {
+                VoicesSettingsContent(
+                    uiState = VoicesSettingsUiState(
+                        availableModels = listOf(vits),
+                        selectedEngine = "ondevice",
+                        selectedModelId = vits.id,
+                        engineState = TtsState.Ready,
+                    ),
+                    onSetEngine = {},
+                    onSelectModel = {},
+                    onSetSpeakerId = {},
+                    onDownloadModel = {},
+                    onCancelDownload = {},
+                    onDeleteModel = {},
+                    onSetVoiceNoiseScale = {},
+                    onSetVoiceNoiseScaleW = {},
+                    onSetVoiceLengthScale = {},
+                    onSetVoicePauseScale = {},
+                    onSetVoiceExtraPause = {},
+                    onSetVoiceCpuThreads = {},
+                    onResetVoiceParams = {},
+                    onNavigateToPronunciations = {},
+                    onBack = {},
+                )
+            }
+        }
+    }
+
+    @Test
+    fun voicesSettings_OpenDyslexic() {
+        paparazzi.snapshot {
+            SnapshotSurface(fontFamily = OpenDyslexic3) {
                 VoicesSettingsContent(
                     uiState = VoicesSettingsUiState(
                         availableModels = listOf(vits),
